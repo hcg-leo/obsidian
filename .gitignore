@@ -15,6 +15,18 @@
 !/.obsidian/plugins/obsidian-spaced-repetition/data.json
 !/.obsidian/plugins/various-complements/data.json
 
+!/inbox/
+/inbox/*
+!/inbox/.keep
+
+!/dashboard/
+/dashboard/*
+!/dashboard/.keep
+
+!/onenote/
+/onenote/*
+!/onenote/.keep
+
 !/templates/
 /templates/*
 !/templates/mistake.md
@@ -24,12 +36,21 @@
 !/school/
 /school/*
 !/school/study.md
+!/school/mistakes/
+/school/mistakes/*
+!/school/mistakes/.keep
 
 !/kanbans/
 /kanbans/*
 !/kanbans/tasks.md
 !/kanbans/media.md
+!/kanbans/+/
+/kanbans/+/*
+!/kanbans/+/.keep
 
 !/notes/
 /notes/*
 !/notes/quotes.md
+!/notes/journal/
+/notes/journal/*
+!/notes/journal/.keep

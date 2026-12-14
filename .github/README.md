@@ -23,12 +23,18 @@ my obsidian vault - pretty minimal and yes nord theme
 │   │   └── various-complements
 │   └── snippets
 │       └── nord.css
+├── dashboard
+├── inbox
 ├── kanbans
+│   ├── +
 │   ├── media.md
 │   └── tasks.md
 ├── notes
+│   ├── journal
 │   └── quotes.md
+├── onenote
 ├── school
+│   ├── mistakes
 │   └── study.md
 ├── templates
 │   ├── mistake.md
