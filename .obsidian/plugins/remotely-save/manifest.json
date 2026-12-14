@@ -1,0 +1,10 @@
+{
+  "id": "remotely-save",
+  "name": "sync",
+  "version": "0.5.25",
+  "minAppVersion": "0.13.21",
+  "author": "fyears",
+  "authorUrl": "https://github.com/fyears",
+  "isDesktopOnly": false,
+  "fundingUrl": "https://remotelysave.com"
+}

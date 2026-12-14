@@ -1,0 +1,19 @@
+{
+  "full-list-lane-width": true,
+  "date-colors": [],
+  "move-dates": false,
+  "show-relative-date": true,
+  "link-date-to-daily-note": false,
+  "archive-with-date": true,
+  "date-picker-week-start": 1,
+  "lane-width": 400,
+  "show-add-list": false,
+  "show-archive-all": false,
+  "show-board-settings": false,
+  "show-search": false,
+  "show-set-view": false,
+  "show-view-as-markdown": false,
+  "hide-card-count": true,
+  "new-note-folder": "kanbans/+",
+  "new-note-template": "templates/task.md"
+}

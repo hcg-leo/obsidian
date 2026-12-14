@@ -1,0 +1,16 @@
+{
+  "cssTheme": "",
+  "showViewHeader": false,
+  "showRibbon": false,
+  "nativeMenus": false,
+  "enabledCssSnippets": [
+    "nord"
+  ],
+  "accentColor": "",
+  "theme": "obsidian",
+  "interfaceFontFamily": "Geist Mono",
+  "textFontFamily": "Geist",
+  "baseFontSizeAction": true,
+  "monospaceFontFamily": "Geist Mono",
+  "baseFontSize": 14
+}

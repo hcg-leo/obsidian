@@ -1,0 +1,33 @@
+{
+  "alwaysUpdateLinks": true,
+  "promptDelete": false,
+  "attachmentFolderPath": "./+",
+  "deleteUnlinkedAttachments": "always",
+  "newFileLocation": "folder",
+  "vimMode": true,
+  "showLineNumber": false,
+  "foldHeading": true,
+  "foldIndent": true,
+  "showIndentGuide": false,
+  "trashOption": "local",
+  "newFileFolderPath": "inbox",
+  "showInlineTitle": true,
+  "readableLineLength": true,
+  "strictLineBreaks": false,
+  "rightToLeft": false,
+  "openBehavior": "",
+  "defaultViewMode": "source",
+  "userIgnoreFilters": [
+    "onenote/",
+    "dashboard/"
+  ],
+  "mobileQuickRibbonItem": "command-palette:Open command palette",
+  "mobilePullAction": "remotely-save:start-sync",
+  "mobileToolbarCommands": [
+    "editor:attach-file",
+    "editor:toggle-bold",
+    "editor:toggle-italics",
+    "editor:toggle-highlight",
+    "command-palette:open"
+  ]
+}

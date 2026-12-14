@@ -1,0 +1,15 @@
+{
+  "model": "sonnet",
+  "autoCompactWindow": 200000,
+  "modelSettings": {
+    "claude-sonnet-5-5": { "effortLevel": "medium" }
+  },
+  "hooks": {
+    "UserPromptSubmit": [
+      { "hooks": [{ "type": "command", "command": "\"$CLAUDE_PROJECT_DIR/snapshot.bat\" before claude" }] }
+    ],
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "\"$CLAUDE_PROJECT_DIR/snapshot.bat\" after claude" }] }
+    ]
+  }
+}

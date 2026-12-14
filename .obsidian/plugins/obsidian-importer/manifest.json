@@ -1,0 +1,9 @@
+{
+  "id": "obsidian-importer",
+  "name": "importer",
+  "version": "3.2.0",
+  "minAppVersion": "1.13.0",
+  "author": "Obsidian",
+  "authorUrl": "https://obsidian.md",
+  "isDesktopOnly": false
+}

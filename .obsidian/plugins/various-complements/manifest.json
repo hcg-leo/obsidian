@@ -1,0 +1,9 @@
+{
+  "id": "various-complements",
+  "name": "wikilinks",
+  "version": "12.0.0",
+  "minAppVersion": "1.11.4",
+  "author": "tadashi-aikawa",
+  "authorUrl": "https://github.com/tadashi-aikawa",
+  "isDesktopOnly": false
+}

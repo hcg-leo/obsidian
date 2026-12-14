@@ -1,0 +1,11 @@
+{
+  "id": "obsidian-spaced-repetition",
+  "name": "flashcards",
+  "version": "1.15.4",
+  "minAppVersion": "1.2.8",
+  "author": "Stephen Mwangi",
+  "authorUrl": "https://github.com/st3v3nmw",
+  "helpUrl": "https://stephenmwangi.com/obsidian-spaced-repetition/",
+  "isDesktopOnly": false,
+  "fundingUrl": "https://ko-fi.com/M4M44DEN6"
+}

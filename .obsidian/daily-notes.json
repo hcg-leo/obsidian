@@ -1,0 +1,5 @@
+{
+  "format": "DD-MM-YYYY",
+  "folder": "notes/journal",
+  "template": "templates/journal.md"
+}
