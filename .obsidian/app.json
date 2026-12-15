@@ -19,7 +19,8 @@
   "defaultViewMode": "source",
   "userIgnoreFilters": [
     "onenote/",
-    "dashboard/"
+    "dashboard/",
+    "sandbox/"
   ],
   "mobileQuickRibbonItem": "command-palette:Open command palette",
   "mobilePullAction": "remotely-save:start-sync",

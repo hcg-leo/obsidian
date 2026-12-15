@@ -7,6 +7,7 @@ const QUOTES = 'notes/quotes.md';
 const TASKS = 'kanbans/tasks.md';
 const TODO = 'to-do';
 const INBOX = 'inbox';
+const SANDBOX = 'sandbox';
 const SCHOOL = 'school';
 const MISTAKES = 'school/mistakes';
 const TEMPLATE = 'templates/mistake.md';
@@ -581,6 +582,12 @@ module.exports = class Dashboard extends Plugin {
     this.touched = 0;
     this.beatAt = 0;
     this.addCommand({ id: 'open-dashboard', name: 'open dashboard', callback: () => this.goDashboard() });
+    const box = this.app.commands.commands['app:open-sandbox-vault'];
+    if (box) {
+      const own = box.callback;
+      box.callback = () => { try { this.sandbox(); } catch { own(); } };
+      this.register(() => { box.callback = own; });
+    }
     const block = (type, make) => this.registerMarkdownCodeBlockProcessor(type, (_, el, ctx) => {
       if (ctx.sourcePath === DASHBOARD) this.markSoon();
       ctx.addChild(make(el));
@@ -1018,6 +1025,26 @@ module.exports = class Dashboard extends Plugin {
     if (!ok) return new Notice('couldn\'t open a terminal');
     const skill = (text.match(/^\/([\w-]+)/) || [])[1];
     if (CHAT.includes(skill)) this.follow(skill, Date.now());
+  }
+
+  sandbox() {
+    const { ipcRenderer } = require('electron'), cp = require('child_process'), fs = require('fs'), path = require('path');
+    const dir = this.app.vault.adapter.getBasePath(), box = path.join(dir, SANDBOX);
+    if (!Object.values(ipcRenderer.sendSync('vault-list')).some((v) => v.path === box && v.open)) {
+      const cfg = this.app.vault.configDir, id = 'obsidian-importer', mine = `${cfg}/plugins/${id}/`;
+      const files = cp.execFileSync('git', ['ls-files', '-z', '--', cfg], { cwd: dir, windowsHide: true }).toString().split('\0')
+        .filter((f) => f && (!f.startsWith(`${cfg}/plugins/`) || f.startsWith(mine)));
+      fs.rmSync(box, { recursive: true, force: true });
+      fs.mkdirSync(path.join(box, cfg), { recursive: true });
+      for (const f of [...files, `${mine}data.json`]) {
+        const from = path.join(dir, f), to = path.join(box, f);
+        if (!fs.existsSync(from)) continue;
+        fs.mkdirSync(path.dirname(to), { recursive: true });
+        fs.copyFileSync(from, to);
+      }
+      fs.writeFileSync(path.join(box, cfg, 'community-plugins.json'), JSON.stringify([id]));
+    }
+    ipcRenderer.sendSync('vault-open', box, false);
   }
 
   follow(skill, at) {

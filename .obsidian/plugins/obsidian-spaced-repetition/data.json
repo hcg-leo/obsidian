@@ -36,7 +36,8 @@
       "templates/",
       "onenote/",
       "kanbans/",
-      "dashboard/"
+      "dashboard/",
+      "sandbox/"
     ],
     "openRandomNote": false,
     "autoNextNote": false,
@@ -82,7 +83,7 @@
     "preferredDateFormatForNoteReviewQueue": "MMM DD YYYY",
     "preferredLocale": "-"
   },
-  "buryDate": "2026-12-18",
+  "buryDate": "2026-12-19",
   "buryList": [],
   "historyDeck": null,
   "scheduleData": {
