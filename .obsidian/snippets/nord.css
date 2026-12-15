@@ -311,10 +311,6 @@
   opacity: 1;
 }
 
-.dashboard-page {
-  --font-text: var(--font-interface);
-}
-
 .tree-item-self.has-focus {
   outline: 1px solid var(--text-accent);
   outline-offset: -1px;
