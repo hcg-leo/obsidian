@@ -4,7 +4,7 @@
 .dashboard-row.is-soon, .dashboard-row.is-soon .dashboard-side { color: var(--text-accent); }
 .dashboard-side { color: var(--text-muted); white-space: nowrap; }
 .dashboard-link { cursor: pointer; }
-.dashboard-tile > button, .dashboard-tile > input, .dashboard-add { margin-top: 0.75em; }
+.dashboard-tile > button, .dashboard-tile > input, .dashboard-tile > .dashboard-add { margin-top: 0.75em; }
 .dashboard-tile > input { width: 100%; cursor: text; }
 .dashboard-add { display: flex; gap: 0.5em; }
 .dashboard-add input { cursor: text; }

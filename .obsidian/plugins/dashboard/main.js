@@ -272,7 +272,7 @@ function events(text) {
   const out = [];
   for (const l of text.split('\n')) {
     const m = l.trim().match(EVENT);
-    if (m) out.push({ date: at(m), text: plain(m[4]).replace(/\s+/g, ' ') });
+    if (m) out.push({ date: at(m), text: plain(m[4]).replace(/\s+/g, ' '), raw: m[4], line: l.trim() });
   }
   return out;
 }
@@ -361,7 +361,18 @@ class Dates extends Tile {
     this.head.setText('calendar');
     this.head.addClass('dashboard-link');
     this.head.addEventListener('click', (e) => { stop(e); this.plugin.open(CALENDAR); });
-    const add = this.containerEl.createDiv('dashboard-add');
+    const [date, text] = this.form(this.containerEl, async (d, what) => {
+      if (!what) return text.focus();
+      text.value = '';
+      date.value = '';
+      date.focus();
+      await this.plugin.addEvent(d, what);
+      this.draw();
+    }, () => document.activeElement.blur());
+  }
+
+  form(el, save, cancel) {
+    const add = el.createDiv('dashboard-add');
     const date = add.createEl('input', { type: 'date' });
     const text = add.createEl('input', { type: 'text', attr: { placeholder: 'add an event' } });
     let typed = false;
@@ -369,31 +380,48 @@ class Dates extends Tile {
     date.addEventListener('keydown', () => { typed = true; });
     date.addEventListener('change', () => { if (date.value && !typed) text.focus(); });
     for (const i of [date, text]) {
-      i.addEventListener('keydown', async (e) => {
-        if (e.key === 'Escape') return i.blur();
+      i.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') return cancel();
         if (e.key !== 'Enter') return;
         e.preventDefault();
         if (!date.value) return date.focus();
-        if (!text.value.trim()) return text.focus();
-        const [y, m, d] = date.value.split('-'), what = text.value.trim();
-        text.value = '';
-        date.value = '';
-        date.focus();
-        await this.plugin.addEvent(`${d}-${m}-${y}`, what);
-        this.draw();
+        const [y, m, d] = date.value.split('-');
+        save(`${d}-${m}-${y}`, text.value.trim());
       });
     }
+    return [date, text];
+  }
+
+  edit(r, x) {
+    const done = () => { this.editing = false; this.draw(); };
+    const [date, text] = this.form(this.body, async (d, what) => {
+      await this.plugin.editEvent(x.line, d, what);
+      done();
+    }, done);
+    const add = date.parentElement;
+    add.addEventListener('focusout', (e) => { if (this.editing && !add.contains(e.relatedTarget)) done(); });
+    this.editing = true;
+    r.replaceWith(add);
+    date.value = key(new Date(x.date));
+    text.value = x.raw;
+    text.placeholder = 'clear to delete';
+    text.focus();
   }
 
   async draw() {
+    if (this.editing) return;
     const f = this.plugin.file(CALENDAR), all = f ? events(await this.plugin.app.vault.cachedRead(f)) : [];
+    if (this.editing) return;
     this.body.empty();
     const today = new Date();
     today.setHours(0, 0, 0, 0);
     const days = (x) => Math.round((x.date - today) / 86400000);
     const next = all.filter((x) => days(x) >= 0).sort((a, b) => a.date - b.date);
     if (!next.length) return this.row('nothing coming up');
-    for (const x of next) this.row(x.text, until(days(x))).toggleClass('is-soon', days(x) <= SOON);
+    for (const x of next) {
+      const r = this.row(x.text, until(days(x)), () => this.edit(r, x));
+      r.toggleClass('is-soon', days(x) <= SOON);
+    }
   }
 }
 
@@ -738,16 +766,30 @@ module.exports = class Dashboard extends Plugin {
   }
 
   async addEvent(date, text) {
-    const line = `- ${date} ${text}`, t = when(date), f = this.file(CALENDAR);
-    if (!f) return this.make(CALENDAR, `${line}\n`);
+    const f = this.file(CALENDAR);
+    if (!f) return this.make(CALENDAR, `- ${date} ${text}\n`);
+    await this.editEvent(null, date, text);
+  }
+
+  async editEvent(old, date, text) {
+    const f = this.file(CALENDAR);
+    if (!f) return;
     await this.app.vault.process(f, (s) => {
       const lines = s.split('\n');
-      let i = lines.findIndex((l) => { const m = l.trim().match(EVENT); return m && at(m) > t; });
-      if (i < 0) {
-        i = lines.length;
-        while (i > 0 && !lines[i - 1].trim()) i--;
+      if (old !== null) {
+        const o = lines.findIndex((l) => l.trim() === old);
+        if (o < 0) return s;
+        lines.splice(o, 1);
       }
-      lines.splice(i, 0, line);
+      if (text) {
+        const t = when(date);
+        let i = lines.findIndex((l) => { const m = l.trim().match(EVENT); return m && at(m) > t; });
+        if (i < 0) {
+          i = lines.length;
+          while (i > 0 && !lines[i - 1].trim()) i--;
+        }
+        lines.splice(i, 0, `- ${date} ${text}`);
+      }
       return lines.join('\n').replace(/\n*$/, '\n');
     });
   }
