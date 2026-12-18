@@ -8,7 +8,7 @@
   "showLineNumber": false,
   "foldHeading": true,
   "foldIndent": true,
-  "showIndentGuide": false,
+  "showIndentGuide": true,
   "trashOption": "local",
   "newFileFolderPath": "inbox",
   "showInlineTitle": true,
@@ -19,8 +19,7 @@
   "defaultViewMode": "source",
   "userIgnoreFilters": [
     "onenote/",
-    "dashboard/",
-    "sandbox/"
+    "log.md"
   ],
   "mobileQuickRibbonItem": "command-palette:Open command palette",
   "mobilePullAction": "remotely-save:start-sync",

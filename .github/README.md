@@ -1,6 +1,6 @@
 ### obsidian
 
-my obsidian vault for school and some personal stuff - pretty minimal and yes nord theme
+my obsidian vault - pretty minimal and yes nord theme
 
 ```
 .
@@ -18,6 +18,7 @@ my obsidian vault for school and some personal stuff - pretty minimal and yes no
 │   ├── plugins
 │   │   ├── dashboard
 │   │   ├── lock
+│   │   ├── obsidian-advanced-uri
 │   │   ├── obsidian-importer
 │   │   ├── obsidian-kanban
 │   │   ├── obsidian-spaced-repetition
@@ -65,6 +66,8 @@ then open the folder as a vault in obsidian
 ### sync
 
 set up webdav from [fedora-server](https://forgejo.hcg-leo.duckdns.org/hcg-leo/fedora-server) first, the plugin config is there too
+
+the vault syncs between the laptop and the iphone over the same webdav, remotely-save does it both ways. .obsidian/ is part of the sync, so settings, plugins and the theme match on both
 
 ### claude
 
