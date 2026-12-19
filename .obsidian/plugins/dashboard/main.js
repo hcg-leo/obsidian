@@ -24,6 +24,8 @@ const REMEMBER = 30 * 86400000;
 const GONE_FOR = 7 * 86400000;
 const CELL = 12;
 const SOON = 3;
+const HUB = 'hub';
+const COLOURS = [0xa3be8c, 0xebcb8b, 0x81a1c1, 0xd08770, 0xb48ead, 0xbf616a, 0x8fbcbb, 0x5e81ac, 0x88c0d0];
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 const WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 const LINE = /^- (\d\d)-(\d\d)-(\d{4})(?: (\d\d?):(\d\d)(?:-(\d\d?):(\d\d))?)?(?: (?:(\d+)h)?(?:(\d+)m)?)?/;
@@ -46,8 +48,13 @@ const level = (v, top) => (v <= 0 ? 0 : Math.min(4, Math.ceil((4 * v) / Math.max
 const named = (t) => (t || '').replace(/[`#]/g, ' ').trim().toLowerCase().replace(/\s+/g, ' ');
 const dayNo = () => Math.floor((Date.now() - new Date().getTimezoneOffset() * 60000) / 86400000);
 const md = (f) => f instanceof TFile && f.extension === 'md';
-const studied = (path) => (inside(path, SCHOOL) || []).length > 1;
 const base = (path) => path.split('/').pop().replace(/\.md$/, '');
+const hub = (path) => { const p = inside(path, SCHOOL) || []; return p.length === 2 && base(path) === p[0]; };
+const studied = (path) => (inside(path, SCHOOL) || []).length > 1 && !hub(path);
+const tagged = (fm) => [].concat(fm?.tags ?? []).flatMap((t) => String(t).split(/[\s,]+/)).some((t) => t.replace(/^#/, '') === HUB);
+const grouped = (f) => (f.parent?.name === f.basename
+  ? `path:"${f.basename}/"`
+  : `file:/^${f.basename.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}( |\\.|$)/`);
 const minutes = (ms) => Math.round(ms / 60000);
 const entry = (a, b, done) => [`- ${day(new Date(a))} ${time(new Date(a))}-${time(new Date(b))} ${dur(minutes(b - a))}`, ...done].join(' · ');
 const stop = (e) => { e.preventDefault(); e.stopPropagation(); };
@@ -645,6 +652,8 @@ module.exports = class Dashboard extends Plugin {
       this.registerEvent(v.on('rename', (f, old) => this.renamed(f, old)));
       for (const ev of ['modify', 'create', 'delete', 'rename']) this.registerEvent(v.on(ev, () => this.soon()));
       this.registerEvent(this.app.metadataCache.on('changed', () => this.soon()));
+      this.registerEvent(this.app.metadataCache.on('changed', (f, _, c) => { if (tagged(c?.frontmatter)) this.hubs(); }));
+      this.hubs();
       this.ready = true;
       await this.idle();
       idle(() => this.warm(), 500);
@@ -653,6 +662,26 @@ module.exports = class Dashboard extends Plugin {
 
   logged() {
     return this.reading || (this.reading = this.refresh());
+  }
+
+  async hubs() {
+    const g = this.app.internalPlugins?.getPluginById?.('graph')?.instance;
+    const a = this.app.vault.adapter, path = `${this.app.vault.configDir}/graph.json`;
+    const opts = g?.options || (await a.exists(path) ? JSON.parse(await a.read(path)) : {});
+    const groups = opts.colorGroups || (opts.colorGroups = []);
+    let added = false;
+    for (const f of this.app.vault.getMarkdownFiles()) {
+      if (SKIP.concat(SANDBOX).some((d) => inside(f.path, d))) continue;
+      if (!tagged(this.app.metadataCache.getFileCache(f)?.frontmatter)) continue;
+      const query = grouped(f);
+      if (groups.some((x) => x.query === query)) continue;
+      const used = groups.map((x) => x.color?.rgb);
+      groups.push({ query, color: { a: 1, rgb: COLOURS.find((c) => !used.includes(c)) ?? COLOURS[groups.length % COLOURS.length] } });
+      added = true;
+    }
+    if (!added) return;
+    if (g?.saveOptions) await g.saveOptions();
+    else await a.write(path, JSON.stringify(opts, null, 2));
   }
 
   warm() {
@@ -740,7 +769,7 @@ module.exports = class Dashboard extends Plugin {
 
   topics(subject) {
     const f = this.app.vault.getAbstractFileByPath(`${SCHOOL}/${subject}`);
-    return (f?.children || []).filter(md).map((c) => c.basename).sort();
+    return (f?.children || []).filter((c) => md(c) && !hub(c.path)).map((c) => c.basename).sort();
   }
 
   tests() {

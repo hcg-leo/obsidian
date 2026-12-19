@@ -12,7 +12,7 @@ argument: $ARGUMENTS
 2. read it, images too. onenote handwriting is `.svg` ink: `python .claude/skills/summarise/ink.py <svg> <png>` into the scratchpad, then read the png
 3. school goes in `school/<subject>/`, personal in `notes/`. check for an existing note first. unclear: ask
 4. the note
-   - top: the owner's notes exactly as written. a onenote section has none (the raw copy stays in `onenote/`)
+   - top: `## notes` and the owner's notes under it exactly as written. a onenote section has none (the raw copy stays in `onenote/`)
    - `## summary` short and plain, only what the source covers. one or two `==...==` per part, a few words each
    - biology, chemistry and physics: tables linking the ideas, a card for every concept. never practice questions or blank tables
    - `## cards` one fact each, short answers
@@ -21,5 +21,6 @@ argument: $ARGUMENTS
    - from `inbox/`: write it to its folder, same name unless untitled or unclear (then the topic). move attachments from `inbox/+/` to the `+/` next to it, then the original to `.trash/`. name taken: ask
    - in `school/` or `notes/`: update in place
    - onenote: a new note in its folder
+   - add it to its hub's `## topics` list if it isn't there. no hub yet: make one from the `hub` template
    - renamed? update links to the old name
 6. reply: path, card count, anything unreadable (marked `(check)`)

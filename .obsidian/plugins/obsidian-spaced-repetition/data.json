@@ -36,8 +36,7 @@
       "templates/",
       "onenote/",
       "kanbans/",
-      "dashboard/",
-      "sandbox/"
+      "home/"
     ],
     "openRandomNote": false,
     "autoNextNote": false,
@@ -51,8 +50,8 @@
     "initiallyExpandAllSubdecksInTree": true,
     "showContextInCards": true,
     "showIntervalInReviewButtons": true,
-    "flashcardHeightPercentage": 60.05706134094151,
-    "flashcardWidthPercentage": 60.01690617075233,
+    "flashcardHeightPercentage": 60.06711409395973,
+    "flashcardWidthPercentage": 60.011883541295305,
     "flashcardHeightPercentageMobile": 100,
     "flashcardWidthPercentageMobile": 100,
     "flashcardAgainText": "Again",

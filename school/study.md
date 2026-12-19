@@ -2,7 +2,8 @@
 
 ## after a lesson
 import or type your notes, `/summarise`, check it.
-without claude: topic template under your notes, write the summary and cards, move it to `school/<subject>/`.
+without claude: topic template, your notes under `## notes`, write the summary and cards, move it to `school/<subject>/` and add it to the subject hub's `## topics`.
+new subject or topic group? make a hub from the `hub` template. it gets its own colour on the graph.
 
 ## every day
 click `cards` on the `school` tile, pick `school`.
@@ -31,7 +32,7 @@ type one in the claude box on `dashboard`. opens claude in windows terminal.
 
 ## tracking
 study time tracks itself while you're on school stuff in obsidian:
-- reading or writing a note in `school/` (not this one), or adding a test
+- reading or writing a note in `school/` (not this one or a hub), or adding a test
 - reviewing flashcards
 - a note in `inbox/` counts from when you wrote it once it moves to `school/`. `kanbans/+/` never counts
 - `/quiz`, `/mark` or `/transcribe` from the claude box: every message counts, as `claude`

@@ -8,9 +8,7 @@
   ],
   "accentColor": "",
   "theme": "obsidian",
-  "interfaceFontFamily": "Geist Mono",
-  "textFontFamily": "Geist",
-  "baseFontSizeAction": true,
-  "monospaceFontFamily": "Geist Mono",
-  "baseFontSize": 14
+  "interfaceFontFamily": "SF Mono",
+  "textFontFamily": "SF Pro Display",
+  "baseFontSizeAction": true
 }
