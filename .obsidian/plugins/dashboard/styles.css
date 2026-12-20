@@ -14,6 +14,7 @@
 .is-ok { color: var(--color-orange); }
 .is-good { color: var(--color-green); }
 
+.dashboard-page .inline-title { display: none; }
 .dashboard-page .markdown-preview-sizer { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); column-gap: 1em; align-items: start; }
 .dashboard-page .markdown-preview-sizer.dashboard-packed { grid-auto-rows: 1px; min-height: 0 !important; padding-bottom: 0 !important; }
 .dashboard-page .markdown-preview-sizer > div { grid-column: 1 / -1; }

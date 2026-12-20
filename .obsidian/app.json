@@ -19,6 +19,7 @@
   "defaultViewMode": "source",
   "userIgnoreFilters": [
     "onenote/",
+    "sandbox/",
     "log.md"
   ],
   "mobileQuickRibbonItem": "command-palette:Open command palette",

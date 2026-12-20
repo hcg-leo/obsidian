@@ -838,7 +838,9 @@ module.exports = class Dashboard extends Plugin {
       this.register(() => { box.callback = own; });
     }
     const block = (type, make) => this.registerMarkdownCodeBlockProcessor(type, (_, el, ctx) => {
-      if (ctx.sourcePath === DASHBOARD) this.markSoon();
+      if (ctx.sourcePath !== DASHBOARD) return ctx.addChild(make(el));
+      if (ctx.containerEl?.closest('.cm-editor')) return;
+      this.markSoon();
       ctx.addChild(make(el));
     });
     for (const [type, T] of Object.entries({ quotes: Quote, tasks: Todo, calendar: Dates, school: School, journal: Journal, claude: Claude })) block(type, (el) => new T(this, el));
@@ -849,7 +851,6 @@ module.exports = class Dashboard extends Plugin {
       this.register(() => this.app.embedRegistry.unregisterExtension(RNOTE));
     } catch {}
     this.registerInterval(window.setInterval(() => { this.ticks(); this.finish(); }, 1000));
-    this.registerInterval(window.setInterval(() => this.tiles.forEach((t) => t.draw()), 10 * 60000));
     this.registerInterval(window.setInterval(() => this.idle(), 30000));
     for (const type of ['keydown', 'pointerdown', 'mousemove', 'wheel', 'touchstart', 'scroll']) {
       this.registerDomEvent(document, type, () => this.input(), { capture: true, passive: true });
@@ -1271,6 +1272,12 @@ module.exports = class Dashboard extends Plugin {
   }
 
   ticks() {
+    const day = dayNo();
+    if (this.day && this.day !== day) {
+      this.views.forEach((v) => v.draw());
+      this.soon();
+    }
+    this.day = day;
     this.views.forEach((v) => v.tick());
   }
 

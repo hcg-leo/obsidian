@@ -4,11 +4,12 @@
   "showRibbon": false,
   "nativeMenus": false,
   "enabledCssSnippets": [
-    "nord"
+    "nord",
+    "geist"
   ],
   "accentColor": "",
   "theme": "obsidian",
-  "interfaceFontFamily": "SF Mono",
-  "textFontFamily": "SF Pro Display",
+  "interfaceFontFamily": "",
+  "textFontFamily": "",
   "baseFontSizeAction": true
 }

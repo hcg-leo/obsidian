@@ -36,7 +36,7 @@
       "templates/",
       "onenote/",
       "kanbans/",
-      "home/"
+      "sandbox/"
     ],
     "openRandomNote": false,
     "autoNextNote": false,

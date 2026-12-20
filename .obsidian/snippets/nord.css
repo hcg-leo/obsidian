@@ -275,8 +275,13 @@
 .prompt-instructions,
 .callout-icon,
 .nav-folder:has(> .nav-folder-title[data-path="onenote"]),
-.nav-folder:has(> .nav-folder-title[data-path="dashboard"]) {
+.nav-folder:has(> .nav-folder-title[data-path="dashboard"]),
+body .workspace-leaf-content[data-type="kanban"] > .view-header {
   display: none !important;
+}
+
+.setting-item {
+  align-items: center;
 }
 
 .workspace-tab-header-container {
@@ -423,6 +428,16 @@ body:not(.native-scrollbars) ::-webkit-scrollbar-thumb {
   border: 1px solid var(--background-modifier-border);
 }
 
+.kanban-plugin__item-postfix-button,
+.kanban-plugin__lane-header-wrapper > :not(.kanban-plugin__lane-title) {
+  opacity: 0;
+}
+
+.kanban-plugin__item:hover .kanban-plugin__item-postfix-button,
+.kanban-plugin__lane-header-wrapper:hover > * {
+  opacity: 1;
+}
+
 .sr-bg-green,
 .sr-bg-blue,
 .sr-bg-red,
@@ -450,6 +465,7 @@ body:not(.native-scrollbars) ::-webkit-scrollbar-thumb {
   color: var(--text-muted) !important;
 }
 
-.sr-response-button {
+.sr-response-button,
+.kanban-plugin__new-item-button {
   text-transform: lowercase;
 }

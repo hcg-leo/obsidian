@@ -65,6 +65,7 @@ my obsidian vault - pretty minimal and yes nord theme
 │   │       ├── manifest.json
 │   │       └── styles.css
 │   ├── snippets
+│   │   ├── geist.css
 │   │   └── nord.css
 │   ├── app.json
 │   ├── appearance.json
@@ -102,8 +103,6 @@ my obsidian vault - pretty minimal and yes nord theme
 ```
 
 ## install
-
-install [geist and geist mono](https://github.com/vercel/geist-font), then
 
 ```
 git clone https://forgejo.hcg-leo.duckdns.org/hcg-leo/obsidian
