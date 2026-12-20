@@ -1,0 +1,8 @@
+{
+  "id": "obsidian-vimrc-support",
+  "name": "vimrc support",
+  "version": "0.10.2",
+  "minAppVersion": "0.15.3",
+  "author": "esm",
+  "isDesktopOnly": false
+}

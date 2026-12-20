@@ -21,6 +21,7 @@ argument: $ARGUMENTS
    - from `inbox/`: write it to its folder, same name unless untitled or unclear (then the topic). move attachments from `inbox/+/` to the `+/` next to it, then the original to `.trash/`. name taken: ask
    - in `school/` or `notes/`: update in place
    - onenote: a new note in its folder
-   - add it to its hub's `## topics` list if it isn't there. no hub yet: make one from the `hub` template
+   - add it to its hub's `## topics` list if it isn't there, in learning order. no hub yet: make one from the `hub` template, tagged `hub`
+   - wikilinks: in `## summary`, link the first mention of each related existing note as `[[name]]` (names only, never `onenote/`), and add a link back from those notes' summaries where it fits. never link to notes that don't exist, never touch `## notes`
    - renamed? update links to the old name
 6. reply: path, card count, anything unreadable (marked `(check)`)

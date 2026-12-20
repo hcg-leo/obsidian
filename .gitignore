@@ -4,6 +4,7 @@
 !/LICENSE
 !/snapshot.bat
 !/dashboard.md
+!/.obsidian.vimrc
 
 !/.claude/
 /.claude/settings.local.json

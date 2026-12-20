@@ -617,6 +617,10 @@ module.exports = class Dashboard extends Plugin {
     this.touched = 0;
     this.beatAt = 0;
     this.addCommand({ id: 'open-dashboard', name: 'open dashboard', callback: () => this.goDashboard() });
+    this.addCommand({ id: 'import-notes', name: 'import notes', callback: async () => {
+      await this.app.plugins.enablePlugin('obsidian-importer');
+      this.app.commands.executeCommandById('obsidian-importer:open-modal');
+    } });
     const box = this.app.commands.commands['app:open-sandbox-vault'];
     if (box) {
       const own = box.callback;
