@@ -389,6 +389,10 @@ select:focus {
   color: var(--text-normal);
 }
 
+.tooltip:is(.mod-left, .mod-right)[style*="top: 8px;"] {
+  display: none;
+}
+
 body:not(.native-scrollbars) ::-webkit-scrollbar {
   width: 6px;
   height: 6px;

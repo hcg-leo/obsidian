@@ -4,12 +4,15 @@
   "modelSettings": {
     "claude-sonnet-5-5": { "effortLevel": "medium" }
   },
+  "permissions": {
+    "deny": ["Read(/notes/journal/**)", "Edit(/notes/journal/**)"]
+  },
   "hooks": {
     "UserPromptSubmit": [
-      { "hooks": [{ "type": "command", "command": "\"$CLAUDE_PROJECT_DIR/snapshot.bat\" before claude" }] }
+      { "hooks": [{ "type": "command", "command": "\"$CLAUDE_PROJECT_DIR/snapshot.bat\"" }] }
     ],
-    "Stop": [
-      { "hooks": [{ "type": "command", "command": "\"$CLAUDE_PROJECT_DIR/snapshot.bat\" after claude" }] }
+    "PreToolUse": [
+      { "matcher": "Bash|PowerShell", "hooks": [{ "type": "command", "command": "grep -qi journal && echo 'the journal is private' >&2 && exit 2 || exit 0" }] }
     ]
   }
 }

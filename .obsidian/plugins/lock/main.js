@@ -84,11 +84,18 @@ module.exports = class Lock extends Plugin {
   }
 
   guardAll() {
-    this.app.workspace.iterateAllLeaves((leaf) => { this.guard(leaf); });
+    const leaves = [];
+    this.app.workspace.iterateAllLeaves((leaf) => { leaves.push(leaf); });
+    if (this.unlocked && !this.restoring && !leaves.some((l) => this.covers(l.getViewState().state?.file))) this.unlocked = false;
+    leaves.forEach((l) => this.guard(l));
   }
 
   isLocked(path) {
-    if (this.unlocked || !this.data.hash || !path) return false;
+    return !this.unlocked && this.covers(path);
+  }
+
+  covers(path) {
+    if (!this.data.hash || !path) return false;
     return this.data.paths.some((x) => {
       x = x.replace(/^\/+|\/+$/g, '');
       return x && (path === x || path.startsWith(x + '/'));
@@ -107,8 +114,11 @@ module.exports = class Lock extends Plugin {
     this.asking = false;
     if (ok) {
       this.unlocked = true;
-      this.hidden.forEach((s, l) => { if (this.app.workspace.getLeafById(l.id)) l.setViewState(s); });
+      this.restoring = true;
+      await Promise.allSettled([...this.hidden].map(([l, s]) => this.app.workspace.getLeafById(l.id) && l.setViewState(s)));
+      this.restoring = false;
     } else if (pw !== null) new Notice('wrong password');
     this.hidden.clear();
+    if (ok) this.guardAll();
   }
 };

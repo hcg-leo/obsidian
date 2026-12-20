@@ -1,9 +1,10 @@
-const { Plugin, MarkdownRenderChild, MarkdownView, Modal, Setting, Notice, Platform, TFile } = require('obsidian');
+const { Plugin, MarkdownRenderChild, MarkdownView, Modal, Setting, Notice, Platform, TFile, FileView, Component } = require('obsidian');
 
 const DASHBOARD = 'dashboard.md';
 const LOG = 'dashboard/log.md';
 const CALENDAR = 'dashboard/calendar.md';
 const QUOTES = 'notes/quotes.md';
+const JOURNAL = 'notes/journal';
 const TASKS = 'kanbans/tasks.md';
 const TODO = 'to-do';
 const INBOX = 'inbox';
@@ -14,6 +15,9 @@ const TEMPLATE = 'templates/mistake.md';
 const SKIP = ['templates', 'onenote', 'kanbans'];
 const CHAT = ['quiz', 'mark', 'transcribe'];
 const STUDY = 'study';
+const RNOTE = 'rnote';
+const RNOTE_APP = 'C:/Program Files/Rnote/bin/rnote.exe';
+const REPLY = 'reply.rnote';
 const GOAL = 30;
 const FOCUS = 30;
 const TARGET = 8;
@@ -24,10 +28,12 @@ const REMEMBER = 30 * 86400000;
 const GONE_FOR = 7 * 86400000;
 const CELL = 12;
 const SOON = 3;
+const NEXT_WITHIN = 14;
 const HUB = 'hub';
 const COLOURS = [0xa3be8c, 0xebcb8b, 0x81a1c1, 0xd08770, 0xb48ead, 0xbf616a, 0x8fbcbb, 0x5e81ac, 0x88c0d0];
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 const WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+const NAMED = /^(?:\d+ cards?|notes|summaries|read|rnote|claude): (.+)$/;
 const LINE = /^- (\d\d)-(\d\d)-(\d{4})(?: (\d\d?):(\d\d)(?:-(\d\d?):(\d\d))?)?(?: (?:(\d+)h)?(?:(\d+)m)?)?/;
 const inside = (path, dir) => (dir && path.startsWith(`${dir}/`) ? path.slice(dir.length + 1).split('/') : null);
 const idle = (fn, ms = 0) => window.setTimeout(() => (window.requestIdleCallback ? window.requestIdleCallback(fn, { timeout: 1000 }) : fn()), ms);
@@ -48,7 +54,7 @@ const level = (v, top) => (v <= 0 ? 0 : Math.min(4, Math.ceil((4 * v) / Math.max
 const named = (t) => (t || '').replace(/[`#]/g, ' ').trim().toLowerCase().replace(/\s+/g, ' ');
 const dayNo = () => Math.floor((Date.now() - new Date().getTimezoneOffset() * 60000) / 86400000);
 const md = (f) => f instanceof TFile && f.extension === 'md';
-const base = (path) => path.split('/').pop().replace(/\.md$/, '');
+const base = (path) => path.split('/').pop().replace(/\.(md|rnote)$/, '');
 const hub = (path) => { const p = inside(path, SCHOOL) || []; return p.length === 2 && base(path) === p[0]; };
 const studied = (path) => (inside(path, SCHOOL) || []).length > 1 && !hub(path);
 const tagged = (fm) => [].concat(fm?.tags ?? []).flatMap((t) => String(t).split(/[\s,]+/)).some((t) => t.replace(/^#/, '') === HUB);
@@ -58,6 +64,23 @@ const grouped = (f) => (f.parent?.name === f.basename
 const minutes = (ms) => Math.round(ms / 60000);
 const entry = (a, b, done) => [`- ${day(new Date(a))} ${time(new Date(a))}-${time(new Date(b))} ${dur(minutes(b - a))}`, ...done].join(' · ');
 const stop = (e) => { e.preventDefault(); e.stopPropagation(); };
+const monday = () => {
+  const d = new Date();
+  d.setHours(0, 0, 0, 0);
+  d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+  return d;
+};
+const label = (k) => {
+  const [y, m, d] = k.split('-').map(Number);
+  return `${WEEKDAYS[new Date(y, m - 1, d).getDay()]} ${d} ${MONTHS[m - 1]}`;
+};
+const about = (text, subjects) => {
+  const t = named(text), words = t.split(' ');
+  return subjects.find((s) => {
+    const n = named(s), first = n.split(' ').map((w) => w[0]).join('');
+    return ` ${t} `.includes(` ${n} `) || words.some((w) => (w.length >= 3 && n.startsWith(w)) || (n.includes(' ') && w === first));
+  });
+};
 
 const reviews = (t) => (t.match(/<!--SR:.*?-->/g) || []).join('').match(/!\d{4}-\d\d-\d\d,\d+,\d+/g) || [];
 const clean = (t) => t.replace(/\s*<!--SR:.*?-->/g, '').split('\n').map((l) => l.trimEnd()).join('\n');
@@ -80,18 +103,49 @@ function work(before, after) {
   return { cards, notes: a !== c, summaries: b !== d };
 }
 
-const empty = () => ({ cards: 0, notes: [], summaries: [], read: [], claude: [] });
+const KINDS = ['reviewed', 'notes', 'summaries', 'rnote', 'read', 'claude'];
+const empty = () => ({ cards: 0, ...Object.fromEntries(KINDS.map((k) => [k, []])) });
 const list = (w) => {
   if (!w) return [];
-  const read = (w.read || []).filter((n) => !w.notes.includes(n) && !w.summaries.includes(n));
+  const read = (w.read || []).filter((n) => ![...w.notes, ...w.summaries, ...(w.rnote || [])].includes(n));
   return [
-    w.cards && `${w.cards} card${w.cards === 1 ? '' : 's'}`,
+    w.cards && `${w.cards} card${w.cards === 1 ? '' : 's'}${w.reviewed?.length ? `: ${w.reviewed.join(', ')}` : ''}`,
     w.notes.length && `notes: ${w.notes.join(', ')}`,
     w.summaries.length && `summaries: ${w.summaries.join(', ')}`,
+    w.rnote?.length && `rnote: ${w.rnote.join(', ')}`,
     read.length && `read: ${read.join(', ')}`,
     w.claude?.length && `claude: ${w.claude.join(', ')}`,
   ].filter(Boolean);
 };
+
+function heat(graph, months, width, value, picked, pick) {
+  const weeks = Math.max(1, Math.min(53, Math.floor((width + 2) / CELL)));
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const d = monday();
+  d.setDate(d.getDate() - (weeks - 1) * 7);
+  graph.empty();
+  months.empty();
+  const labels = [], shown = [];
+  let col = -1, top = 0;
+  for (; d <= today; d.setDate(d.getDate() + 1)) {
+    if (d.getDay() === 1) {
+      col++;
+      if (labels[labels.length - 1]?.m !== d.getMonth()) labels.push({ col, m: d.getMonth() });
+    }
+    const k = key(d), v = value(k);
+    top = Math.max(top, v);
+    shown.push([k, v]);
+  }
+  for (const [k, v] of shown) {
+    const c = graph.createDiv({ cls: `l${level(v, top)}` });
+    c.toggleClass('is-picked', k === picked);
+    c.addEventListener('click', (e) => { stop(e); pick(k); });
+  }
+  if (labels.length > 1 && labels[1].col - labels[0].col < 3) labels.shift();
+  if (labels.length && labels[labels.length - 1].col === col) labels.pop();
+  for (const l of labels) months.createSpan({ text: MONTHS[l.m] }).style.gridColumn = String(l.col + 1);
+}
 
 function minus(span, cuts) {
   let out = [span];
@@ -163,43 +217,14 @@ class Study extends MarkdownRenderChild {
     const k = this.picked, p = this.plugin;
     this.info.empty();
     if (!k) return;
-    const [y, m, d] = k.split('-').map(Number), date = new Date(y, m - 1, d);
     const v = (p.days.get(k) || 0) + (k === key(new Date()) ? p.live() : 0);
-    this.info.createSpan({ cls: 'dashboard-side', text: `${WEEKDAYS[date.getDay()]} ${d} ${MONTHS[m - 1]}` });
+    this.info.createSpan({ cls: 'dashboard-side', text: label(k) });
     this.info.createSpan({ text: dur(v) });
   }
 
   draw() {
-    const days = this.plugin.days, el = this.graph;
     this.width = this.containerEl.clientWidth;
-    const weeks = Math.max(1, Math.min(53, Math.floor((this.width + 2) / CELL)));
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const monday = new Date(today);
-    monday.setDate(today.getDate() - ((today.getDay() + 6) % 7));
-    const d = new Date(monday);
-    d.setDate(d.getDate() - (weeks - 1) * 7);
-    el.empty();
-    this.months.empty();
-    const labels = [], shown = [];
-    let col = -1, top = 0;
-    for (; d <= today; d.setDate(d.getDate() + 1)) {
-      if (d.getDay() === 1) {
-        col++;
-        if (labels[labels.length - 1]?.m !== d.getMonth()) labels.push({ col, m: d.getMonth() });
-      }
-      const v = days.get(key(d)) || 0;
-      top = Math.max(top, v);
-      shown.push([new Date(d), v]);
-    }
-    for (const [date, v] of shown) {
-      const k = key(date), c = el.createDiv({ cls: `l${level(v, top)}` });
-      c.toggleClass('is-picked', k === this.picked);
-      c.addEventListener('click', (e) => { stop(e); this.picked = this.picked === k ? null : k; this.draw(); });
-    }
-    if (labels.length > 1 && labels[1].col - labels[0].col < 3) labels.shift();
-    if (labels.length && labels[labels.length - 1].col === col) labels.pop();
-    for (const l of labels) this.months.createSpan({ text: MONTHS[l.m] }).style.gridColumn = String(l.col + 1);
+    heat(this.graph, this.months, this.width, (k) => this.plugin.days.get(k) || 0, this.picked, (k) => { this.picked = this.picked === k ? null : k; this.draw(); });
     this.shown = null;
     this.detail();
     this.tick();
@@ -223,6 +248,60 @@ class Study extends MarkdownRenderChild {
     el.toggleClass('is-done', done);
     el.createEl('b', { text: String(n) });
     el.createSpan({ text: ` day streak · ${done ? 'done today' : `${dur(GOAL - today)} to go`}` });
+  }
+}
+
+class Journal extends MarkdownRenderChild {
+  constructor(plugin, el) { super(el); this.plugin = plugin; }
+
+  onload() {
+    const el = this.containerEl, p = this.plugin;
+    el.addClass('dashboard-tile');
+    const bar = el.createDiv('study-bar');
+    bar.createSpan({ cls: 'study-status', text: 'journal' });
+    this.streak = bar.createDiv('study-streak');
+    this.months = el.createDiv('study-months');
+    this.graph = el.createDiv('study-graph');
+    this.info = el.createDiv('study-info');
+    const row = el.createDiv('study-timer');
+    this.today = row.createSpan('dashboard-side');
+    this.btn = row.createEl('button', { text: 'write' });
+    this.btn.addEventListener('click', (e) => { stop(e); p.app.commands.executeCommandById('daily-notes'); });
+    this.picked = null;
+    this.width = 0;
+    const ro = new ResizeObserver(() => { if (el.clientWidth !== this.width) this.draw(); });
+    ro.observe(el);
+    this.register(() => ro.disconnect());
+    p.tiles.add(this);
+    this.register(() => p.tiles.delete(this));
+    this.draw();
+  }
+
+  async draw() {
+    const p = this.plugin, words = await p.words(), today = key(new Date());
+    const count = (n) => `${n} word${n === 1 ? '' : 's'}`;
+    this.width = this.containerEl.clientWidth;
+    this.today.setText(label(today));
+    this.btn.toggleClass('mod-cta', !words.get(today));
+    heat(this.graph, this.months, this.width, (k) => words.get(k) || 0, this.picked, (k) => { this.picked = this.picked === k ? null : k; this.draw(); });
+    const d = new Date();
+    d.setHours(12, 0, 0, 0);
+    if (!words.get(today)) d.setDate(d.getDate() - 1);
+    let n = 0;
+    for (; words.get(key(d)); d.setDate(d.getDate() - 1)) n++;
+    this.streak.empty();
+    this.streak.toggleClass('is-done', !!words.get(today));
+    this.streak.createEl('b', { text: String(n) });
+    this.streak.createSpan({ text: ` day streak · ${count(words.get(today) || 0)} today` });
+    this.info.empty();
+    const k = this.picked;
+    if (!k) return;
+    const [y, m, dd] = k.split('-'), w = words.get(k);
+    this.info.createSpan({ cls: 'dashboard-side', text: label(k) });
+    const s = this.info.createSpan({ text: w === undefined ? 'nothing' : count(w) });
+    if (w === undefined) return;
+    s.addClass('dashboard-link');
+    s.addEventListener('click', (e) => { stop(e); p.open(`${JOURNAL}/${dd}-${m}-${y}.md`); });
   }
 }
 
@@ -558,13 +637,29 @@ class Subjects extends Tile {
       .addEventListener('click', (e) => { stop(e); new AddTest(this.plugin).open(); });
   }
 
-  draw() {
-    const p = this.plugin, now = latest(p.tests().filter((t) => t.subject));
+  async draw() {
+    const p = this.plugin, f = p.file(CALENDAR);
+    await p.logged();
+    const all = f ? events(await p.app.vault.cachedRead(f)) : [];
+    const subjects = p.subjects(), week = p.week(), now = latest(p.tests().filter((t) => t.subject));
+    const pct = new Map([...new Set(now.map((t) => t.subject))].map((s) => [s, avg(now.filter((t) => t.subject === s))]));
+    const rows = [...new Set([...pct.keys(), ...[...week].filter(([, v]) => v >= 0.5).map(([s]) => s)])]
+      .sort((a, b) => (pct.get(a) ?? 101) - (pct.get(b) ?? 101) || a.localeCompare(b));
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const ev = all.map((x) => ({ s: about(x.text, subjects), n: Math.round((x.date - today) / 86400000) }))
+      .filter((x) => x.s && x.n >= 0 && x.n <= NEXT_WITHIN).sort((a, b) => a.n - b.n)[0];
+    const next = ev ? ev.s : subjects.reduce((a, s) => (a === null || (week.get(s) || 0) < (week.get(a) || 0) ? s : a), null);
+    const hubOf = (s) => () => p.open(`${SCHOOL}/${s}/${s}.md`);
     this.head.setText(now.length ? `subjects · ${avg(now)}%` : 'subjects');
     this.body.empty();
-    const rows = [...new Set(now.map((t) => t.subject))].map((s) => ({ s, pct: avg(now.filter((t) => t.subject === s)) })).sort((a, b) => a.pct - b.pct);
+    if (next) this.row(`revise · ${next}`, ev && `test ${until(ev.n)}`, hubOf(next));
     if (!rows.length) return this.row('no tests yet');
-    for (const r of rows) this.row(r.s, `${r.pct}%`, () => new Subject(p, r.s).open()).lastChild.addClass(shade(grade(r.pct)));
+    for (const s of rows) {
+      const has = pct.has(s), t = Math.round(week.get(s) || 0);
+      this.row(s, t ? dur(t) : '-', has ? () => new Subject(p, s).open() : hubOf(s))
+        .createSpan({ cls: `dashboard-pct ${has ? shade(grade(pct.get(s))) : 'dashboard-side'}`, text: has ? `${pct.get(s)}%` : '-' });
+    }
   }
 }
 
@@ -575,6 +670,120 @@ class School extends MarkdownRenderChild {
     this.containerEl.addClass('dashboard-school');
     for (const T of [Study, Cards, Subjects]) this.addChild(new T(this.plugin, this.containerEl.createDiv()));
   }
+}
+
+const run = (cmd, args, opts) => new Promise((done) => {
+  const cp = require('electron').remote?.require('child_process') ?? require('child_process');
+  const p = cp.spawn(cmd, args, { detached: true, stdio: 'ignore', ...opts });
+  p.once('error', () => done(false));
+  p.once('spawn', () => { p.unref(); done(true); });
+});
+
+const tone = (c, bg) => {
+  if (Math.abs(c.r - bg.r) + Math.abs(c.g - bg.g) + Math.abs(c.b - bg.b) < 0.3) return 'var(--background-primary)';
+  if (Math.max(c.r, c.g, c.b) - Math.min(c.r, c.g, c.b) < 0.15) return 'var(--text-normal)';
+  return `rgb(${[c.r, c.g, c.b].map((v) => Math.round(v * 255)).join(' ')})`;
+};
+
+function picture(img) {
+  const bin = atob(img.data), px = new Uint8ClampedArray(bin.length);
+  for (let i = 0; i < bin.length; i++) px[i] = bin.charCodeAt(i);
+  for (let i = 0; i < px.length; i += 4) {
+    const a = px[i + 3];
+    if (a && a < 255) for (let j = i; j < i + 3; j++) px[j] = (px[j] * 255) / a;
+  }
+  const c = document.createElement('canvas');
+  c.width = img.pixel_width;
+  c.height = img.pixel_height;
+  c.getContext('2d').putImageData(new ImageData(px, c.width, c.height), 0, 0);
+  return c.toDataURL();
+}
+
+async function sketch(buf) {
+  const raw = new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'));
+  const doc = JSON.parse(await new Response(raw).text()).data.engine_snapshot;
+  const bg = doc.document.config.background.color, box = [Infinity, Infinity, -Infinity, -Infinity];
+  const grow = (x, y) => { box[0] = Math.min(box[0], x); box[1] = Math.min(box[1], y); box[2] = Math.max(box[2], x); box[3] = Math.max(box[3], y); };
+  const all = doc.stroke_components.map((s, i) => [doc.chrono_components[i]?.value?.t ?? 0, s?.value])
+    .filter(([, v]) => v).sort((a, b) => a[0] - b[0]).map(([, v]) => Object.entries(v)[0]);
+  const svg = createSvg('svg'), lines = [];
+  for (const [kind, v] of all) {
+    if (kind === 'bitmapimage') {
+      const a = v.rectangle.transform.affine, [hw, hh] = v.rectangle.cuboid.half_extents;
+      const x = a[6] - hw * a[0], y = a[7] - hh * a[4], w = 2 * hw * a[0], h = 2 * hh * a[4];
+      svg.createSvg('image', { attr: { href: picture(v.image), x, y, width: w, height: h, preserveAspectRatio: 'none' } });
+      grow(x, y);
+      grow(x + w, y + h);
+      continue;
+    }
+    const pts = kind === 'brushstroke' ? [v.path.start.pos, ...v.path.segments.map((g) => Object.values(g)[0].end.pos)]
+      : kind === 'shapestroke' && v.shape.line ? [v.shape.line.start, v.shape.line.end] : null;
+    if (!pts) continue;
+    pts.forEach(([x, y]) => grow(x, y));
+    lines.push([pts.length > 1 ? pts : [pts[0], pts[0]], Object.values(v.style)[0]]);
+  }
+  if (box[0] === Infinity) return null;
+  for (const [pts, st] of lines) {
+    svg.createSvg('path', { attr: {
+      d: `M${pts.map(([x, y]) => `${x.toFixed(1)} ${y.toFixed(1)}`).join('L')}`,
+      'stroke-width': Math.max(1, st.stroke_width),
+      style: `stroke: ${tone(st.stroke_color, bg)}; stroke-opacity: ${st.stroke_color.a}`,
+    } });
+  }
+  const w = box[2] - box[0] + 20;
+  svg.setAttr('viewBox', `${box[0] - 10} ${box[1] - 10} ${w} ${box[3] - box[1] + 20}`);
+  svg.style.maxWidth = `${w}px`;
+  return svg;
+}
+
+const drawing = new WeakMap();
+async function ink(app, el, file) {
+  const me = {};
+  drawing.set(el, me);
+  const svg = await app.vault.readBinary(file).then(sketch).catch(() => undefined);
+  if (drawing.get(el) !== me) return;
+  if (svg) return el.replaceChildren(svg);
+  if (svg === null) return el.setText(`${file.basename} is empty`);
+  if (!el.querySelector('svg')) el.setText(`can't read ${file.name}`);
+}
+
+const rnote = (app, file) => {
+  if (!Platform.isDesktopApp) return;
+  run(RNOTE_APP, [require('path').join(app.vault.adapter.getBasePath(), file.path)])
+    .then((ok) => { if (!ok) new Notice(`no rnote at ${RNOTE_APP}`); });
+};
+
+class InkView extends FileView {
+  getViewType() { return RNOTE; }
+  getDisplayText() { return this.file?.basename ?? RNOTE; }
+  getIcon() { return 'pen-tool'; }
+  canAcceptExtension(ext) { return ext === RNOTE; }
+
+  onload() {
+    super.onload();
+    this.contentEl.addClass('rnote-ink');
+    this.registerDomEvent(this.contentEl, 'click', () => { if (this.file) rnote(this.app, this.file); });
+    for (const ev of ['modify', 'create']) {
+      this.registerEvent(this.app.vault.on(ev, (f) => { if (f.path === this.file?.path) ink(this.app, this.contentEl, f); }));
+    }
+  }
+
+  onLoadFile(file) { return ink(this.app, this.contentEl, file); }
+  onUnloadFile() { drawing.delete(this.contentEl); this.contentEl.empty(); }
+}
+
+class InkEmbed extends Component {
+  constructor(app, ctx, file) { super(); this.app = app; this.el = ctx.containerEl; this.file = file; }
+
+  onload() {
+    this.el.addClass('rnote-ink');
+    this.registerDomEvent(this.el, 'click', (e) => { stop(e); rnote(this.app, this.file); });
+    for (const ev of ['modify', 'create']) {
+      this.registerEvent(this.app.vault.on(ev, (f) => { if (f.path === this.file.path) { this.file = f; this.loadFile(); } }));
+    }
+  }
+
+  loadFile() { return ink(this.app, this.el, this.file); }
 }
 
 function pack(sizer, renderer) {
@@ -609,6 +818,7 @@ module.exports = class Dashboard extends Plugin {
     for (const k of ['session', 'settings', 'timer']) delete this.data[k];
     this.data.gone = this.data.gone.filter((g) => Date.now() - g.at < GONE_FOR);
     this.days = new Map();
+    this.lines = [];
     this.views = new Set();
     this.tiles = new Set();
     this.packs = new Map();
@@ -631,7 +841,13 @@ module.exports = class Dashboard extends Plugin {
       if (ctx.sourcePath === DASHBOARD) this.markSoon();
       ctx.addChild(make(el));
     });
-    for (const [type, T] of Object.entries({ quotes: Quote, tasks: Todo, calendar: Dates, school: School, claude: Claude })) block(type, (el) => new T(this, el));
+    for (const [type, T] of Object.entries({ quotes: Quote, tasks: Todo, calendar: Dates, school: School, journal: Journal, claude: Claude })) block(type, (el) => new T(this, el));
+    this.registerView(RNOTE, (leaf) => new InkView(leaf));
+    this.registerExtensions([RNOTE], RNOTE);
+    try {
+      this.app.embedRegistry.registerExtension(RNOTE, (ctx, file) => new InkEmbed(this.app, ctx, file));
+      this.register(() => this.app.embedRegistry.unregisterExtension(RNOTE));
+    } catch {}
     this.registerInterval(window.setInterval(() => { this.ticks(); this.finish(); }, 1000));
     this.registerInterval(window.setInterval(() => this.tiles.forEach((t) => t.draw()), 10 * 60000));
     this.registerInterval(window.setInterval(() => this.idle(), 30000));
@@ -771,6 +987,32 @@ module.exports = class Dashboard extends Plugin {
     return (f?.children || []).filter((c) => c.children && c.path !== MISTAKES).map((c) => c.name).sort();
   }
 
+  week() {
+    const from = key(monday()), subjects = this.subjects(), owner = new Map(), out = new Map();
+    for (const f of this.app.vault.getFiles()) {
+      const p = inside(f.path, MISTAKES) || inside(f.path, SCHOOL);
+      if (p?.length > 1 && (md(f) || f.extension === RNOTE)) owner.set(f.basename, p[0]);
+    }
+    for (const l of this.lines) {
+      if (l.k < from) continue;
+      const got = [...new Set(l.names.map((n) => owner.get(n) ?? owner.get(n.replace(/^\S+ /, '')) ?? about(n, subjects)).filter(Boolean))];
+      for (const s of got) out.set(s, (out.get(s) || 0) + l.min / got.length);
+    }
+    return out;
+  }
+
+  async words() {
+    const out = new Map(), dir = this.app.vault.getAbstractFileByPath(JOURNAL);
+    const files = (dir?.children || []).filter((f) => md(f) && /^\d\d-\d\d-\d{4}$/.test(f.basename));
+    const texts = await Promise.all(files.map((f) => this.app.vault.cachedRead(f)));
+    files.forEach((f, i) => {
+      const [d, m, y] = f.basename.split('-');
+      const body = texts[i].replace(/^---\r?\n[\s\S]*?\r?\n---(\r?\n|$)/, '').split('\n').filter((l) => !/^#{1,6} /.test(l)).join(' ');
+      out.set(`${y}-${m}-${d}`, body.split(/\s+/).filter(Boolean).length);
+    });
+    return out;
+  }
+
   topics(subject) {
     const f = this.app.vault.getAbstractFileByPath(`${SCHOOL}/${subject}`);
     return (f?.children || []).filter((c) => md(c) && !hub(c.path)).map((c) => c.basename).sort();
@@ -851,7 +1093,7 @@ module.exports = class Dashboard extends Plugin {
     if (t - this.beatAt < BEAT_EVERY) return;
     this.beatAt = t;
     const f = this.app.workspace.getActiveFile();
-    if (!md(f)) return;
+    if (!md(f) && f?.extension !== RNOTE) return;
     if (studied(f.path)) this.beat(t, { read: [f.basename] });
     else if (inside(f.path, INBOX)) this.pend(f.path, t);
   }
@@ -865,7 +1107,7 @@ module.exports = class Dashboard extends Plugin {
       into = s.work;
     }
     into.cards += w.cards || 0;
-    for (const k of ['notes', 'summaries', 'read', 'claude']) {
+    for (const k of KINDS) {
       into[k] = into[k] || [];
       for (const n of w[k] || []) if (!into[k].includes(n)) into[k].push(n);
     }
@@ -898,14 +1140,14 @@ module.exports = class Dashboard extends Plugin {
     this.data.done = this.data.done.filter(([, b]) => Date.now() - b < REMEMBER).concat([span]);
   }
 
-  async credit(p, name) {
+  async credit(p, path) {
     const cuts = this.data.study ? this.data.done.concat([[this.data.study.start, this.data.study.last]]) : this.data.done;
-    const lines = [];
+    const lines = [], what = `${path.endsWith(`.${RNOTE}`) ? RNOTE : 'notes'}: ${base(path)}`;
     for (const span of p.spans) {
       for (const [a, b] of minus(span, cuts)) {
         if (minutes(b - a) < 1) continue;
         this.remember([a, b]);
-        lines.push(entry(a, b, [`notes: ${name}`]));
+        lines.push(entry(a, b, [what]));
       }
     }
     this.save();
@@ -918,11 +1160,22 @@ module.exports = class Dashboard extends Plugin {
     const i = this.data.gone.findIndex((g) => g.text === notes);
     if (i < 0) return;
     const [g] = this.data.gone.splice(i, 1);
-    await this.credit(g, base(path));
+    await this.credit(g, path);
+  }
+
+  async inked(f, created) {
+    if (!Platform.isDesktopApp) return;
+    const t = Date.now();
+    if (inside(f.path, INBOX)) return this.pend(f.path, t);
+    if (!studied(f.path) && f.path !== REPLY) return;
+    const i = created ? this.data.gone.findIndex((g) => g.text === f.name) : -1;
+    if (i >= 0) return this.credit(this.data.gone.splice(i, 1)[0], f.path);
+    await this.beat(t, { rnote: [f.basename] });
   }
 
   async changed(f, created) {
     if (f.path === LOG) return this.refresh();
+    if (f.extension === RNOTE) return this.inked(f, created);
     if (!md(f)) return;
     const school = studied(f.path), inbox = inside(f.path, INBOX);
     if (!school && !inbox) return;
@@ -940,7 +1193,7 @@ module.exports = class Dashboard extends Plugin {
     if (!mine) return;
     const w = work(before, text);
     if (!w.cards && !w.notes && !w.summaries) return;
-    await this.beat(t, { cards: w.cards, notes: w.notes ? [f.basename] : [], summaries: w.summaries ? [f.basename] : [] });
+    await this.beat(t, { cards: w.cards, reviewed: w.cards ? [f.basename] : [], notes: w.notes ? [f.basename] : [], summaries: w.summaries ? [f.basename] : [] });
   }
 
   async deleted(f) {
@@ -953,11 +1206,16 @@ module.exports = class Dashboard extends Plugin {
   lost(path, text) {
     const p = this.data.pending[path];
     delete this.data.pending[path];
-    if (text !== undefined) p.text = notesOf(text);
     this.save();
+    if (path.endsWith(`.${RNOTE}`)) {
+      const name = path.split('/').pop(), f = this.app.vault.getFiles().find((x) => x.name === name && studied(x.path));
+      if (f) return this.credit(p, f.path);
+      return void this.data.gone.push({ ...p, text: name, at: Date.now() });
+    }
+    if (text !== undefined) p.text = notesOf(text);
     if (p.text.length < 20) return;
     for (const [s, t] of this.snap) {
-      if (studied(s) && notesOf(t) === p.text) return this.credit(p, base(s));
+      if (studied(s) && notesOf(t) === p.text) return this.credit(p, s);
     }
     this.data.gone.push({ ...p, at: Date.now() });
   }
@@ -971,7 +1229,7 @@ module.exports = class Dashboard extends Plugin {
     if (!p) return;
     delete this.data.pending[old];
     if (inside(f.path, INBOX)) this.data.pending[f.path] = p;
-    else if (studied(f.path)) await this.credit(p, f.basename);
+    else if (studied(f.path)) await this.credit(p, f.path);
     this.save();
   }
 
@@ -1067,7 +1325,7 @@ module.exports = class Dashboard extends Plugin {
   }
 
   async refresh() {
-    const days = new Map(), f = this.file(LOG);
+    const days = new Map(), lines = [], f = this.file(LOG);
     if (f) {
       let on = true;
       for (const l of (await this.app.vault.read(f)).split('\n')) {
@@ -1079,27 +1337,23 @@ module.exports = class Dashboard extends Plugin {
         else if (m[6]) min = (m[6] * 60 + +m[7] - m[4] * 60 - m[5] + 1440) % 1440;
         const k = `${m[3]}-${m[2]}-${m[1]}`;
         days.set(k, (days.get(k) || 0) + min);
+        lines.push({ k, min, names: l.split(' · ').slice(1).flatMap((x) => x.trim().match(NAMED)?.[1].split(', ') ?? []) });
       }
     }
     this.days = days;
+    this.lines = lines;
     this.views.forEach((v) => v.draw());
   }
 
   async claude(prompt) {
     if (!Platform.isDesktopApp || !Platform.isWin) return new Notice('claude opens on windows only');
-    const cp = require('electron').remote?.require('child_process') ?? require('child_process');
     const dir = this.app.vault.adapter.getBasePath();
     const text = prompt.replace(/"/g, '\'').replace(/\\+$/, '');
-    const run = (cmd, args, opts) => new Promise((done) => {
-      const p = cp.spawn(cmd, args, { cwd: dir, detached: true, stdio: 'ignore', ...opts });
-      p.once('error', () => done(false));
-      p.once('spawn', () => { p.unref(); done(true); });
-    });
-    const ok = await run('wt.exe', ['-d', dir, 'claude', ...(text ? [text.replace(/;/g, '\\;')] : [])])
-      || await run('cmd.exe', [`/d /c start "" claude${text ? ` "${text}"` : ''}`], { windowsVerbatimArguments: true });
+    const ok = await run('wt.exe', ['-d', dir, 'claude', ...(text ? [text.replace(/;/g, '\\;')] : [])], { cwd: dir })
+      || await run('cmd.exe', [`/d /c start "" claude${text ? ` "${text}"` : ''}`], { cwd: dir, windowsVerbatimArguments: true });
     if (!ok) return new Notice('couldn\'t open a terminal');
     const skill = (text.match(/^\/([\w-]+)/) || [])[1];
-    if (CHAT.includes(skill)) this.follow(skill, Date.now());
+    if (CHAT.includes(skill)) this.follow(text.slice(1).replace(/[,·]/g, ' ').replace(/\s+/g, ' ').trim(), Date.now());
   }
 
   sandbox() {
@@ -1122,7 +1376,7 @@ module.exports = class Dashboard extends Plugin {
     ipcRenderer.sendSync('vault-open', box, false);
   }
 
-  follow(skill, at) {
+  follow(what, at) {
     const path = require('path'), fs = require('fs').promises;
     const root = process.env.CLAUDE_CONFIG_DIR || path.join(require('os').homedir(), '.claude');
     const dir = path.join(root, 'projects', this.app.vault.adapter.getBasePath().replace(/[^a-zA-Z0-9]/g, '-'));
@@ -1144,7 +1398,7 @@ module.exports = class Dashboard extends Plugin {
         this.chats.add(file);
       }
       const t = (await fs.stat(file)).mtimeMs;
-      if (t > seen) { seen = t; await this.beat(t, { claude: [skill] }); }
+      if (t > seen) { seen = t; await this.beat(t, { claude: [what] }); }
       return Date.now() - seen > 60 * 60000;
     };
     const id = window.setInterval(() => check().catch(() => true).then((done) => {

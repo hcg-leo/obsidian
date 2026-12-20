@@ -1,27 +1,26 @@
 ---
 name: summarise
-description: turn notes into a finished topic note, with the owner's notes at the top, then a short summary and simple flashcards, filed in the right folder. works on a typed note in inbox/, school/ or notes/, or an imported onenote section. use when the owner asks to summarise, process or make cards from notes.
-argument-hint: "[note, onenote section or subject]"
+description: notes into a topic note with a summary and cards. use when the owner asks to summarise, process or make cards from notes, a onenote section or an rnote.
+argument-hint: "[note, onenote section, rnote or subject]"
 ---
 
 notes into a summary and cards. follow `.claude/CLAUDE.md`.
 
 argument: $ARGUMENTS
 
-1. source: the matching note in `inbox/`, `school/` or `notes/`, or a section in `onenote/`. no argument: list `inbox/` notes, `school/` notes with no summary or cards, and `onenote/` sections with no topic note, newest first, and ask
-2. read it, images too. onenote handwriting is `.svg` ink: `python .claude/skills/summarise/ink.py <svg> <png>` into the scratchpad, then read the png
+1. source: the matching note or `.rnote` in `inbox/`, `school/` or `notes/`, or a section in `onenote/`. no argument: list `inbox/` notes and rnotes, `school/` notes with no summary or cards, and `onenote/` sections with no topic note, newest first, and ask
+2. read it, images too. handwriting becomes pngs in the scratchpad, then read every png printed
+   - onenote ink `.svg`: `python .claude/skills/summarise/ink.py <svg> <png>`
+   - `.rnote`: `python .claude/skills/summarise/rnote.py <rnote> <png>`
 3. school goes in `school/<subject>/`, personal in `notes/`. check for an existing note first. unclear: ask
-4. the note
-   - top: `## notes` and the owner's notes under it exactly as written. a onenote section has none (the raw copy stays in `onenote/`)
-   - `## summary` short and plain, only what the source covers. one or two `==...==` per part, a few words each
+4. the note: `## notes` with the owner's notes exactly as written, then `## summary` and `## cards`
+   - a onenote section has no notes (the raw copy stays in `onenote/`). an rnote is just `![[<name>.rnote]]`, never typed up
+   - already has a summary or cards: add to them, no duplicates
    - biology, chemistry and physics: tables linking the ideas, a card for every concept. never practice questions or blank tables
-   - `## cards` one fact each, short answers
-   - already has a summary or cards: add to them, no duplicates, never touch `<!--SR:...-->`
 5. file it
-   - from `inbox/`: write it to its folder, same name unless untitled or unclear (then the topic). move attachments from `inbox/+/` to the `+/` next to it, then the original to `.trash/`. name taken: ask
-   - in `school/` or `notes/`: update in place
-   - onenote: a new note in its folder
-   - add it to its hub's `## topics` list if it isn't there, in learning order. no hub yet: make one from the `hub` template, tagged `hub`
-   - wikilinks: in `## summary`, link the first mention of each related existing note as `[[name]]` (names only, never `onenote/`), and add a link back from those notes' summaries where it fits. never link to notes that don't exist, never touch `## notes`
-   - renamed? update links to the old name
-6. reply: path, card count, anything unreadable (marked `(check)`)
+   - from `inbox/`: same name unless untitled or unclear (then the topic). move attachments and the rnote to the `+/` next to it, and an inbox note to `.trash/`. name taken: ask
+   - in `school/` or `notes/`: update in place. onenote: a new note
+   - add it to its hub's `## topics` in learning order. no hub yet: make one
+   - in `## summary`, link the first mention of each related existing note, and link back from theirs where it fits
+   - renamed: update links to the old name
+6. reply: path, card count, anything marked `(check)`. an rnote moved: open it from obsidian once, so rnote saves to the new place

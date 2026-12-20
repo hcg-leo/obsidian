@@ -10,5 +10,8 @@
 ```school
 ```
 
+```journal
+```
+
 ```claude
 ```
