@@ -13,6 +13,7 @@
 /.obsidian/workspace*.json
 /.obsidian/bookmarks.json
 /.obsidian/plugins/*/data.json
+!/.obsidian/plugins/obsidian-importer/data.json
 !/.obsidian/plugins/obsidian-kanban/data.json
 !/.obsidian/plugins/obsidian-spaced-repetition/data.json
 !/.obsidian/plugins/various-complements/data.json
