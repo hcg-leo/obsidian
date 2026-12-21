@@ -465,6 +465,14 @@ body:not(.native-scrollbars) ::-webkit-scrollbar-thumb {
   color: var(--text-muted) !important;
 }
 
+.sr-content {
+  font-family: var(--font-text);
+}
+
+#sr-modal-view > .modal-header-button {
+  display: none;
+}
+
 .sr-response-button,
 .kanban-plugin__new-item-button {
   text-transform: lowercase;

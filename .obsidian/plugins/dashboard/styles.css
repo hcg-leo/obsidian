@@ -11,8 +11,9 @@
 .dashboard-add input { cursor: text; }
 .dashboard-add input[type=text] { flex: 1; min-width: 0; }
 .is-bad { color: var(--color-red); }
-.is-ok { color: var(--color-orange); }
+.is-ok { color: var(--color-yellow); }
 .is-good { color: var(--color-green); }
+.is-best { color: var(--color-purple); }
 
 .dashboard-page .inline-title { display: none; }
 .dashboard-page .markdown-preview-sizer { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); column-gap: 1em; align-items: start; }

@@ -20,7 +20,6 @@ const RNOTE_APP = 'C:/Program Files/Rnote/bin/rnote.exe';
 const REPLY = 'reply.rnote';
 const GOAL = 30;
 const FOCUS = 30;
-const TARGET = 8;
 const IDLE_GAP = 5 * 60000;
 const INPUT_WINDOW = 2 * 60000;
 const BEAT_EVERY = 15000;
@@ -576,7 +575,7 @@ const latest = (tests) => {
 };
 const GRADES = [[9, 80], [8, 70], [7, 60], [6, 50], [5, 40], [4, 30], [3, 22], [2, 14], [1, 6]];
 const grade = (pct) => (GRADES.find(([, min]) => pct >= min) || [0])[0];
-const shade = (g) => (g >= TARGET ? 'is-good' : g >= TARGET - 2 ? 'is-ok' : 'is-bad');
+const shade = (pct) => (pct >= 85 ? 'is-best' : pct >= 80 ? 'is-good' : pct >= 75 ? 'is-ok' : 'is-bad');
 
 class AddTest extends Modal {
   constructor(plugin) { super(plugin.app); this.plugin = plugin; }
@@ -642,8 +641,8 @@ class Subject extends Modal {
       const tr = table.createEl('tr', { cls: 'dashboard-link' }), g = grade(t.pct);
       tr.createEl('td', { text: t.file.basename });
       tr.createEl('td', { cls: 'dashboard-side', text: t.term || day(new Date(t.at)) });
-      tr.createEl('td', { cls: shade(g), text: `${Math.round(t.pct)}%` });
-      tr.createEl('td', { cls: shade(g), text: String(g) });
+      tr.createEl('td', { cls: shade(t.pct), text: `${Math.round(t.pct)}%` });
+      tr.createEl('td', { cls: shade(t.pct), text: String(g) });
       tr.addEventListener('click', () => { this.close(); p.app.workspace.getLeaf(false).openFile(t.file); });
     }
   }
@@ -678,7 +677,7 @@ class Subjects extends Tile {
     for (const s of rows) {
       const has = pct.has(s), t = Math.round(week.get(s) || 0);
       this.row(s, t ? dur(t) : '-', has ? () => new Subject(p, s).open() : hubOf(s))
-        .createSpan({ cls: `dashboard-pct ${has ? shade(grade(pct.get(s))) : 'dashboard-side'}`, text: has ? `${pct.get(s)}%` : '-' });
+        .createSpan({ cls: `dashboard-pct ${has ? shade(pct.get(s)) : 'dashboard-side'}`, text: has ? `${pct.get(s)}%` : '-' });
     }
   }
 }
@@ -1056,9 +1055,24 @@ module.exports = class Dashboard extends Plugin {
     const tpl = this.file(TEMPLATE);
     const body = tpl ? await v.read(tpl) : '## q\n\n?\n';
     const f = await v.create(`${dir}/${name}.md`, `---\ntopic: "[[${link ? link.basename : topic}]]"\nscore: ${got}\n${taken ? `date: ${day(taken)}\n` : term ? `term: ${lastTerm(term)}\n` : ''}---\n\n${body}`);
+    await this.listMistake(subject, name);
     this.data.subject = subject;
     this.save();
     await this.app.workspace.getLeaf(false).openFile(f, { state: { mode: 'source' } });
+  }
+
+  async listMistake(subject, name) {
+    const f = this.file(`${SCHOOL}/${subject}/${subject}.md`);
+    if (!f) return;
+    await this.app.vault.process(f, (s) => {
+      const lines = s.replace(/\n+$/, '').split('\n'), h = lines.findIndex((l) => l.trim() === '## mistakes');
+      if (h < 0) return `${lines.join('\n')}\n\n## mistakes\n- [[${name}]]\n`;
+      let i = h + 1;
+      while (i < lines.length && !/^#{1,6} /.test(lines[i])) i++;
+      while (i > h + 1 && !lines[i - 1].trim()) i--;
+      lines.splice(i, 0, `- [[${name}]]`);
+      return `${lines.join('\n')}\n`;
+    });
   }
 
   async addEvent(date, text) {
