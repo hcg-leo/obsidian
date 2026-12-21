@@ -86,8 +86,7 @@ my obsidian vault - pretty minimal and yes nord theme
 │   └── quotes.md
 ├── onenote
 ├── school
-│   ├── mistakes
-│   └── study.md
+│   └── mistakes
 ├── templates
 │   ├── hub.md
 │   ├── journal.md

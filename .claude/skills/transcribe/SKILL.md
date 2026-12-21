@@ -9,14 +9,20 @@ pictures into text. follow `.claude/CLAUDE.md`.
 
 argument: $ARGUMENTS
 
+0. sync to get what the phone added, in powershell: `Start-Process "obsidian://advanced-uri?vault=$(Split-Path -Leaf $PWD)&commandid=remotely-save%3Astart-sync"; Start-Sleep 5`. a picture still missing: wait a few seconds and look again
 1. the note named, or else `school/` notes embedding a picture (`png`, `jpg`, `jpeg`, `webp`), newest first. several: ask
 2. replace each embed with its text, in place
    - words exactly as written. unreadable: `(check)`
    - keep units, symbols and marks like `[3]`
-   - mistake note: the picture is the question, above the `?`. several questions: one `## q` each
-   - mark scheme or corrections go under the `?`. none: leave it blank. never write an answer
-3. diagrams, graphs and results tables: crop just that part into the same `+/` as `<note> <n>.png` and embed it there
+3. mistake note: the pictures can be anywhere, in any order, with or without `## q` and `?`. rebuild the body under the properties as one `## q` block per question part that lost marks, in paper order, with the stem it needs
+   - the question above the `?`. under it the mark scheme answer, or else the owner's answer with the class corrections applied. corrections are in another colour, on and around the answer: crossings out, words added with `^`, replacements, notes in the margin
+   - a correction saying why marks were lost (like `not s for speed`) is the block's last line
+   - leave out ticks, mark point numbers and scores. the score by the marks (`2` by `(4)`) says which parts lost marks
+   - a question and its answer can share a picture or be in separate ones: match them by question number
+   - full marks: leave it out. no mark scheme or corrections: leave under the `?` blank. never write an answer
+   - keep anything the owner typed, in its block. drop empty blocks
+4. diagrams, graphs and results tables: crop just that part into the same `+/` as `<note> <n>.png` and embed it there
    - `python .claude/skills/transcribe/crop.py <picture> <out.png> x0 y0 x1 y1`, edges as fractions (0 to 1)
    - view the crop, redo it if it cuts anything or keeps text, margins or page edges
-4. delete each original once nothing in the vault embeds it
-5. reply: one line per picture, and anything marked `(check)`
+5. delete each original once nothing in the vault embeds it
+6. reply: one line per picture, and anything marked `(check)`

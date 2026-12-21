@@ -555,6 +555,16 @@ const when = (v) => {
   const m = String(v ?? '').match(/^(\d\d)-(\d\d)-(\d{4})$/);
   return m ? new Date(+m[3], m[2] - 1, +m[1]).getTime() : null;
 };
+const TERMS = { autumn: [9, 21], winter: [0, 20], spring: [3, 15], summer: [5, 15] };
+const termAt = (v) => {
+  const m = String(v ?? '').match(/^(autumn|winter|spring|summer) (\d{4})$/);
+  return m ? new Date(+m[2], TERMS[m[1]][0], TERMS[m[1]][1]).getTime() : null;
+};
+const lastTerm = (name) => {
+  let y = new Date().getFullYear();
+  if (termAt(`${name} ${y}`) > Date.now()) y--;
+  return `${name} ${y}`;
+};
 const avg = (xs) => Math.round(xs.reduce((a, t) => a + t.pct, 0) / xs.length);
 const latest = (tests) => {
   const m = new Map();
@@ -575,7 +585,7 @@ class AddTest extends Modal {
     const p = this.plugin, el = this.contentEl, subjects = p.subjects();
     this.titleEl.setText('add test');
     if (!subjects.length) return el.setText(`no subject folders in ${SCHOOL}`);
-    const v = { subject: subjects.includes(p.data.subject) ? p.data.subject : subjects[0], topic: '', score: '', date: new Date() };
+    const v = { subject: subjects.includes(p.data.subject) ? p.data.subject : subjects[0], topic: '', score: '', date: new Date(), term: '' };
     const topics = el.createEl('datalist', { attr: { id: 'dashboard-test-topics' } });
     const fill = () => {
       topics.empty();
@@ -589,10 +599,20 @@ class AddTest extends Modal {
     new Setting(el).setName('topic').addText((t) => { fields.topic = t.inputEl; t.inputEl.setAttr('list', 'dashboard-test-topics'); t.onChange((x) => { v.topic = x; }); });
     new Setting(el).setName('score').addText((t) => { fields.score = t.inputEl; t.setPlaceholder('14/20 or 70%').onChange((x) => { v.score = x; }); });
     new Setting(el).setName('taken').addText((t) => {
+      fields.date = t;
       t.inputEl.type = 'date';
       t.setValue(key(v.date)).onChange((x) => {
         const [y, m, d] = x.split('-').map(Number);
-        if (y) v.date = new Date(y, m - 1, d);
+        v.date = y ? new Date(y, m - 1, d) : null;
+        if (v.date) { v.term = ''; fields.term.setValue(''); }
+      });
+    }).addDropdown((d) => {
+      fields.term = d;
+      d.addOption('', 'term');
+      for (const t of Object.keys(TERMS)) d.addOption(t, t);
+      d.setValue('').onChange((t) => {
+        v.term = t;
+        if (t) { v.date = null; fields.date.setValue(''); }
       });
     });
     fill();
@@ -601,7 +621,7 @@ class AddTest extends Modal {
       const got = v.score.replace(/\s+/g, '');
       if (score(got) === null) return fields.score.focus();
       this.close();
-      p.addTest(v.subject, v.topic.trim(), got, v.date);
+      p.addTest(v.subject, v.topic.trim(), got, v.date, v.term);
     };
     el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); go(); } });
     window.setTimeout(() => fields.topic.focus(), 0);
@@ -621,7 +641,7 @@ class Subject extends Modal {
     for (const t of all) {
       const tr = table.createEl('tr', { cls: 'dashboard-link' }), g = grade(t.pct);
       tr.createEl('td', { text: t.file.basename });
-      tr.createEl('td', { cls: 'dashboard-side', text: day(new Date(t.at)) });
+      tr.createEl('td', { cls: 'dashboard-side', text: t.term || day(new Date(t.at)) });
       tr.createEl('td', { cls: shade(g), text: `${Math.round(t.pct)}%` });
       tr.createEl('td', { cls: shade(g), text: String(g) });
       tr.addEventListener('click', () => { this.close(); p.app.workspace.getLeaf(false).openFile(t.file); });
@@ -1024,18 +1044,18 @@ module.exports = class Dashboard extends Plugin {
     return this.app.vault.getMarkdownFiles().map((f) => {
       const p = inside(f.path, MISTAKES), fm = p && (mc.getFileCache(f)?.frontmatter || {}), pct = p && score(fm.score);
       if (!p || pct === null) return null;
-      return { file: f, subject: p.length > 1 ? p[0] : '', topic: plain(String(fm.topic || '')) || f.basename, pct, at: when(fm.date) ?? f.stat.ctime };
+      return { file: f, subject: p.length > 1 ? p[0] : '', topic: plain(String(fm.topic || '')) || f.basename, pct, at: when(fm.date) ?? termAt(fm.term) ?? f.stat.ctime, term: when(fm.date) === null && termAt(fm.term) !== null ? String(fm.term) : '' };
     }).filter(Boolean);
   }
 
-  async addTest(subject, topic, got, taken) {
+  async addTest(subject, topic, got, taken, term) {
     const v = this.app.vault, dir = `${MISTAKES}/${subject}`, link = this.app.metadataCache.getFirstLinkpathDest(topic, DASHBOARD);
     if (!v.getAbstractFileByPath(dir)) await v.createFolder(dir);
     let name = `${topic} test`, n = 1;
     while (this.app.metadataCache.getFirstLinkpathDest(name, DASHBOARD)) name = `${topic} test ${++n}`;
     const tpl = this.file(TEMPLATE);
     const body = tpl ? await v.read(tpl) : '## q\n\n?\n';
-    const f = await v.create(`${dir}/${name}.md`, `---\ntopic: "[[${link ? link.basename : topic}]]"\nscore: ${got}\ndate: ${day(taken)}\n---\n\n${body}`);
+    const f = await v.create(`${dir}/${name}.md`, `---\ntopic: "[[${link ? link.basename : topic}]]"\nscore: ${got}\n${taken ? `date: ${day(taken)}\n` : term ? `term: ${lastTerm(term)}\n` : ''}---\n\n${body}`);
     this.data.subject = subject;
     this.save();
     await this.app.workspace.getLeaf(false).openFile(f, { state: { mode: 'source' } });

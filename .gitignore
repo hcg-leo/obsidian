@@ -5,7 +5,6 @@
 /onenote/*
 !/onenote/.keep
 /school/*
-!/school/study.md
 !/school/mistakes/
 /school/mistakes/*
 !/school/mistakes/.keep
