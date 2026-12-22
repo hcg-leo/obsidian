@@ -411,6 +411,22 @@ body:not(.native-scrollbars) ::-webkit-scrollbar-thumb {
 .kanban-plugin__lane {
   background: transparent;
   border: 0;
+  min-width: 0;
+}
+
+body:not(.is-phone) .kanban-plugin__board:not(.kanban-plugin__vertical) > div {
+  width: 100%;
+}
+
+body:not(.is-phone) .kanban-plugin__board:not(.kanban-plugin__vertical) .kanban-plugin__lane-wrapper:not(.collapse-horizontal) {
+  flex: 1 1 0;
+  min-width: 0;
+  width: auto !important;
+}
+
+body:not(.is-phone) .kanban-plugin__board .kanban-plugin__lane-placeholder {
+  flex-grow: 0;
+  margin: 0;
 }
 
 .kanban-plugin__lane-header-wrapper {
@@ -426,6 +442,11 @@ body:not(.native-scrollbars) ::-webkit-scrollbar-thumb {
 
 .kanban-plugin__item {
   border: 1px solid var(--background-modifier-border);
+}
+
+.kanban-plugin__item-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .kanban-plugin__item-postfix-button,
