@@ -12,6 +12,7 @@ const INBOX = 'inbox';
 const SCHOOL = 'school';
 const MISTAKES = 'school/mistakes';
 const TEMPLATE = 'templates/mistake.md';
+const HUBS = 'templates/hub.md';
 const SKIP = ['templates', 'onenote', 'kanbans'];
 const CHAT = ['quiz', 'mark', 'transcribe'];
 const STUDY = 'study';
@@ -31,6 +32,7 @@ const GONE_FOR = 7 * 86400000;
 const CELL = 12;
 const SOON = 3;
 const NEXT_WITHIN = 14;
+const REST = 3;
 const HUB = 'hub';
 const COLOURS = [0xa3be8c, 0xebcb8b, 0x81a1c1, 0xd08770, 0xb48ead, 0xbf616a, 0x8fbcbb, 0x5e81ac, 0x88c0d0];
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
@@ -572,6 +574,10 @@ const latest = (tests) => {
 };
 const GRADES = [[9, 80], [8, 70], [7, 60], [6, 50], [5, 40], [4, 30], [3, 22], [2, 14], [1, 6]];
 const grade = (pct) => (GRADES.find(([, min]) => pct >= min) || [0])[0];
+const change = (tests) => {
+  const [now, was] = [...new Set(tests.map((t) => t.at))].sort((a, b) => b - a).map((at) => tests.filter((t) => t.at === at));
+  return was && { by: avg(now) - avg(was), since: was[0].term || day(new Date(was[0].at)) };
+};
 const shade = (pct) => ({ 9: 'is-good', 8: 'is-ok', 7: 'is-low' })[grade(pct)] || 'is-bad';
 
 class AddTest extends Modal {
@@ -585,7 +591,7 @@ class AddTest extends Modal {
     const topics = el.createEl('datalist', { attr: { id: 'dashboard-test-topics' } });
     const fill = () => {
       topics.empty();
-      for (const x of p.topics(v.subject)) topics.createEl('option', { attr: { value: x } });
+      for (const x of p.topics(v.subject)) topics.createEl('option', { attr: { value: x.basename } });
     };
     const fields = {};
     new Setting(el).setName('subject').addDropdown((d) => {
@@ -633,6 +639,8 @@ class Subject extends Modal {
     const p = this.plugin, all = p.tests().filter((t) => t.subject === this.subject).sort((a, b) => b.at - a.at);
     this.modalEl.addClass('dashboard-subject-page');
     this.titleEl.setText(this.subject);
+    const c = change(all);
+    if (c) this.contentEl.createDiv({ cls: c.by ? (c.by > 0 ? 'is-good' : 'is-bad') : 'dashboard-side', text: c.by ? `${c.by > 0 ? 'up' : 'down'} ${Math.abs(c.by)}% since ${c.since}` : `same as ${c.since}` });
     const table = this.contentEl.createEl('table');
     for (const t of all) {
       const tr = table.createEl('tr', { cls: 'dashboard-link' }), g = grade(t.pct);
@@ -657,19 +665,21 @@ class Subjects extends Tile {
     const p = this.plugin, f = p.file(CALENDAR);
     await p.logged();
     const all = f ? events(await p.app.vault.cachedRead(f)) : [];
-    const subjects = p.subjects(), week = p.week(), now = latest(p.tests().filter((t) => t.subject));
+    const subjects = p.subjects(), week = p.week(), now = latest(p.tests().filter((t) => subjects.includes(t.subject)));
     const pct = new Map([...new Set(now.map((t) => t.subject))].map((s) => [s, avg(now.filter((t) => t.subject === s))]));
-    const rows = [...new Set([...pct.keys(), ...[...week].filter(([, v]) => v >= 0.5).map(([s]) => s)])]
+    const rows = [...new Set([...pct.keys(), ...[...week].filter(([s, v]) => v >= 0.5 && subjects.includes(s)).map(([s]) => s)])]
       .sort((a, b) => (pct.get(a) ?? 101) - (pct.get(b) ?? 101) || a.localeCompare(b));
     const today = new Date();
     today.setHours(0, 0, 0, 0);
     const ev = all.map((x) => ({ s: about(x.text, subjects), n: Math.round((x.date - today) / 86400000) }))
       .filter((x) => x.s && x.n >= 0 && x.n <= NEXT_WITHIN).sort((a, b) => a.n - b.n)[0];
-    const next = ev ? ev.s : subjects.reduce((a, s) => (a === null || (week.get(s) || 0) < (week.get(a) || 0) ? s : a), null);
-    const hubOf = (s) => () => p.open(`${SCHOOL}/${s}/${s}.md`);
+    const next = p.revise(now, ev?.s), least = ev?.s ?? subjects.reduce((a, s) => (a === null || (week.get(s) || 0) < (week.get(a) || 0) ? s : a), null);
+    const hubOf = (s) => async () => p.open((await p.hub(s)).path);
     this.head.setText(now.length ? `subjects · ${avg(now)}%` : 'subjects');
     this.body.empty();
-    if (next) this.row(`revise · ${next}`, ev && `test ${until(ev.n)}`, hubOf(next));
+    const side = ev ? `test ${until(ev.n)}` : next && (next.pct === undefined ? next.subject : `${Math.round(next.pct)}%`);
+    if (next) this.row(`revise · ${next.name}`, side, () => p.open(next.file.path));
+    else if (least) this.row(`revise · ${least}`, side, hubOf(least));
     if (!rows.length) return this.row('no tests yet');
     for (const s of rows) {
       const has = pct.has(s), t = Math.round(week.get(s) || 0);
@@ -755,7 +765,7 @@ class Friends extends Tile {
     stats(info, k && label(k), total, [
       split(Object.entries(subjects).sort((a, b) => b[1] - a[1]), total),
       how({ notes, timer, hand, old: total - notes - timer - hand }),
-      [['weeks won', String(wins)], ['all time', dur(sum('min', Object.values(days)))]],
+      [[k ? 'cards that day' : 'cards this week', String(sum('cards', some))], ['weeks won', String(wins)], ['all time', dur(sum('min', Object.values(days)))]],
     ]);
   }
 }
@@ -971,28 +981,49 @@ module.exports = class Dashboard extends Plugin {
     return this.reading || (this.reading = this.refresh());
   }
 
-  async hubs() {
+  async graph(edit) {
     const g = this.app.internalPlugins?.getPluginById?.('graph')?.instance;
     const a = this.app.vault.adapter, path = `${this.app.vault.configDir}/graph.json`;
     const opts = g?.options || (await a.exists(path) ? JSON.parse(await a.read(path)) : {});
-    const groups = opts.colorGroups || (opts.colorGroups = []);
-    const had = this.data.hubs || groups.map((x) => x.query);
-    let added = false;
-    for (const f of this.app.vault.getMarkdownFiles()) {
-      if (SKIP.some((d) => inside(f.path, d))) continue;
-      if (!tagged(this.app.metadataCache.getFileCache(f)?.frontmatter)) continue;
-      const query = grouped(f);
-      if (had.includes(query)) continue;
-      had.push(query);
-      const used = groups.map((x) => x.color?.rgb);
-      groups.push({ query, color: { a: 1, rgb: COLOURS.find((c) => !used.includes(c)) ?? COLOURS[groups.length % COLOURS.length] } });
-      added = true;
-    }
-    this.data.hubs = had;
-    if (!added) return;
+    if (!edit(opts.colorGroups || (opts.colorGroups = []))) return;
     this.save();
     if (g?.saveOptions) await g.saveOptions();
     else await a.write(path, JSON.stringify(opts, null, 2));
+  }
+
+  hubs() {
+    return this.graph((groups) => {
+      const had = this.data.hubs || (this.data.hubs = groups.map((x) => x.query)), n = had.length;
+      for (const f of this.app.vault.getMarkdownFiles()) {
+        if (SKIP.some((d) => inside(f.path, d)) || !tagged(this.app.metadataCache.getFileCache(f)?.frontmatter)) continue;
+        const query = grouped(f), used = groups.map((x) => x.color?.rgb);
+        if (had.includes(query)) continue;
+        had.push(query);
+        groups.push({ query, color: { a: 1, rgb: COLOURS.find((c) => !used.includes(c)) ?? COLOURS[groups.length % COLOURS.length] } });
+      }
+      return had.length > n;
+    });
+  }
+
+  async moved(was, now) {
+    const v = this.app.vault, query = (s) => `path:"${s}/"`;
+    const move = async (from, to) => {
+      const f = v.getAbstractFileByPath(from);
+      if (f && !v.getAbstractFileByPath(to)) await this.app.fileManager.renameFile(f, to);
+    };
+    if (now) {
+      await sleep(100);
+      await move(`${SCHOOL}/${now}/${was}.md`, `${SCHOOL}/${now}/${now}.md`);
+      await move(`${MISTAKES}/${was}`, `${MISTAKES}/${now}`);
+    }
+    await this.graph((groups) => {
+      const i = groups.findIndex((x) => x.query === query(was));
+      this.data.hubs = (this.data.hubs || []).filter((q) => q !== query(was));
+      if (i < 0) return false;
+      if (!now) return groups.splice(i, 1);
+      groups[i].query = query(now);
+      return this.data.hubs.push(query(now));
+    });
   }
 
   warm() {
@@ -1080,6 +1111,26 @@ module.exports = class Dashboard extends Plugin {
     return (f?.children || []).filter((c) => c.children && c.path !== MISTAKES).map((c) => c.name).sort();
   }
 
+  async hub(subject) {
+    const path = `${SCHOOL}/${subject}/${subject}.md`, tpl = this.file(HUBS);
+    return this.file(path) || this.make(path, tpl ? await this.app.vault.read(tpl) : '## topics\n- \n');
+  }
+
+  revise(tests, subject) {
+    const seen = new Map(), all = new Map(), d = new Date();
+    d.setDate(d.getDate() - REST);
+    for (const l of this.lines) for (const n of l.names) for (const x of [n, n.replace(/^\S+ /, '')]) if (!(seen.get(x) > l.k)) seen.set(x, l.k);
+    const last = (...names) => names.map((n) => seen.get(n) || '').sort().pop();
+    for (const s of this.subjects()) for (const f of this.topics(s)) all.set(`${s}/${f.basename}`, { subject: s, name: f.basename, file: f, seen: last(f.basename) });
+    for (const t of tests) {
+      const k = `${t.subject}/${t.topic}`;
+      all.set(k, { subject: t.subject, name: t.topic, file: t.file, ...all.get(k), pct: t.pct, seen: last(t.topic, t.file.basename) });
+    }
+    const rested = (t) => t.seen < key(d), weak = (t) => t.pct !== undefined && grade(t.pct) < 9;
+    return [...all.values()].filter((t) => !subject || t.subject === subject)
+      .sort((a, b) => rested(b) - rested(a) || weak(b) - weak(a) || (weak(a) && a.pct - b.pct) || a.seen.localeCompare(b.seen) || a.name.localeCompare(b.name))[0];
+  }
+
   owners() {
     const subjects = this.subjects(), owner = new Map();
     for (const f of this.app.vault.getFiles()) {
@@ -1135,7 +1186,7 @@ module.exports = class Dashboard extends Plugin {
     if (!s) return null;
     const end = m ? Math.min(m.yes, m.until) : s.last;
     const min = minus([s.start, end], this.data.done).reduce((n, [a, b]) => n + minutes(b - a), 0);
-    return min > 0 ? { k: key(new Date(s.start)), min, names: topics([`focus: ${m?.subject || ''}`, ...list(s.work)]), timer: !!m, signed: true } : null;
+    return min > 0 ? { k: key(new Date(s.start)), min, cards: s.work.cards, names: topics([`focus: ${m?.subject || ''}`, ...list(s.work)]), timer: !!m, signed: true } : null;
   }
 
   async call(u, method, path = '', body = undefined) {
@@ -1170,7 +1221,7 @@ module.exports = class Dashboard extends Plugin {
     this.data.unsent = false;
     const of = this.owners(), by = new Map(), days = {};
     for (const l of this.lines.concat(this.going() ?? [])) by.set(l.k, [...(by.get(l.k) || []), l]);
-    for (const [k, lines] of by) days[k] = { ...sums(lines), subjects: Object.fromEntries(whole(this.times(lines, of))) };
+    for (const [k, lines] of by) days[k] = { ...sums(lines), cards: lines.reduce((n, l) => n + (l.signed ? l.cards : 0), 0), subjects: Object.fromEntries(whole(this.times(lines, of))) };
     const r = await this.call(u, 'PUT', `${u.username}.json`, JSON.stringify({ days }));
     if (r?.status !== 200 || JSON.parse(r.text).held) this.data.unsent = true;
     this.save();
@@ -1205,7 +1256,7 @@ module.exports = class Dashboard extends Plugin {
 
   topics(subject) {
     const f = this.app.vault.getAbstractFileByPath(`${SCHOOL}/${subject}`);
-    return (f?.children || []).filter((c) => md(c) && !hub(c.path)).map((c) => c.basename).sort();
+    return (f?.children || []).filter((c) => md(c) && !hub(c.path)).sort((a, b) => a.basename.localeCompare(b.basename));
   }
 
   tests() {
@@ -1232,9 +1283,7 @@ module.exports = class Dashboard extends Plugin {
   }
 
   async listMistake(subject, name) {
-    const f = this.file(`${SCHOOL}/${subject}/${subject}.md`);
-    if (!f) return;
-    await this.app.vault.process(f, (s) => {
+    await this.app.vault.process(await this.hub(subject), (s) => {
       const lines = s.replace(/\n+$/, '').split('\n'), h = lines.findIndex((l) => l.trim() === '## mistakes');
       if (h < 0) return `${lines.join('\n')}\n\n## mistakes\n- [[${name}]]\n`;
       let i = h + 1;
@@ -1411,6 +1460,7 @@ module.exports = class Dashboard extends Plugin {
     const text = this.snap.get(f.path);
     this.snap.delete(f.path);
     if (f.path === LOG) return this.refresh();
+    if (f.children && inside(f.path, SCHOOL)?.length === 1) return this.moved(f.name);
     if (this.data.pending[f.path]) await this.lost(f.path, text);
   }
 
@@ -1436,6 +1486,8 @@ module.exports = class Dashboard extends Plugin {
     this.snap.delete(old);
     if (md(f) && (studied(f.path) || inside(f.path, INBOX))) this.snap.set(f.path, text ?? await this.app.vault.cachedRead(f));
     if (f.path === LOG || old === LOG) this.refresh();
+    const was = inside(old, SCHOOL), now = inside(f.path, SCHOOL);
+    if (f.children && was?.length === 1 && old !== MISTAKES) return this.moved(was[0], now?.length === 1 && now[0]);
     const p = this.data.pending[old];
     if (!p) return;
     delete this.data.pending[old];

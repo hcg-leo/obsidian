@@ -16,7 +16,7 @@ argument: $ARGUMENTS
 4. the note: `## notes` with the owner's notes exactly as written, then `## summary` and `## cards`
    - a onenote section has no notes (the raw copy stays in `onenote/`). an rnote is just `![[<name>.rnote]]`, never typed up
    - already has a summary or cards: add to them, no duplicates
-   - biology, chemistry and physics: tables linking the ideas, a card for every concept. never practice questions or blank tables
+   - sciences: tables linking the ideas, a card for every concept. never practice questions or blank tables
 5. file it
    - from `inbox/`: same name unless untitled or unclear (then the topic). move attachments and the rnote to the `+/` next to it, and an inbox note to `.trash/`. name taken: ask
    - in `school/` or `notes/`: update in place. onenote: a new note
