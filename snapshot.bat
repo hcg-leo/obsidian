@@ -7,5 +7,5 @@ if not "%~1"=="" (
   %git% %*
   exit /b
 )
-%git% add -A -f -- . ":!.snapshots" ":!sandbox" ":!.obsidian/workspace*.json"
+%git% add -A -f -- . ":!.snapshots" ":!.obsidian/workspace*.json"
 %git% diff --cached --quiet || %git% commit -q -m save

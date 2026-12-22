@@ -9,7 +9,6 @@ const JOURNAL = 'notes/journal';
 const TASKS = 'kanbans/tasks.md';
 const TODO = 'to-do';
 const INBOX = 'inbox';
-const SANDBOX = 'sandbox';
 const SCHOOL = 'school';
 const MISTAKES = 'school/mistakes';
 const TEMPLATE = 'templates/mistake.md';
@@ -109,26 +108,19 @@ function work(before, after) {
 const KINDS = ['reviewed', 'notes', 'summaries', 'rnote', 'read', 'claude'];
 const empty = () => ({ cards: 0, ...Object.fromEntries(KINDS.map((k) => [k, []])) });
 const list = (w) => {
-  if (!w) return [];
-  const read = (w.read || []).filter((n) => ![...w.notes, ...w.summaries, ...(w.rnote || [])].includes(n));
-  return [
-    w.cards && `${w.cards} card${w.cards === 1 ? '' : 's'}${w.reviewed?.length ? `: ${w.reviewed.join(', ')}` : ''}`,
-    w.notes.length && `notes: ${w.notes.join(', ')}`,
-    w.summaries.length && `summaries: ${w.summaries.join(', ')}`,
-    w.rnote?.length && `rnote: ${w.rnote.join(', ')}`,
-    read.length && `read: ${read.join(', ')}`,
-    w.claude?.length && `claude: ${w.claude.join(', ')}`,
-  ].filter(Boolean);
+  const seen = [...w.notes, ...w.summaries, ...w.rnote], { notes, summaries, rnote, claude } = w, read = w.read.filter((n) => !seen.includes(n));
+  const cards = w.cards && `${w.cards} card${w.cards === 1 ? '' : 's'}${w.reviewed.length ? `: ${w.reviewed.join(', ')}` : ''}`;
+  return [cards, ...Object.entries({ notes, summaries, rnote, read, claude }).map(([k, v]) => v.length && `${k}: ${v.join(', ')}`)].filter(Boolean);
 };
 
-function heat(graph, months, width, value, picked, pick) {
+function heat(box, width, value, picked, pick) {
   const weeks = Math.max(1, Math.min(53, Math.floor((width + 2) / CELL)));
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   const d = monday();
   d.setDate(d.getDate() - (weeks - 1) * 7);
-  graph.empty();
-  months.empty();
+  box.empty();
+  const months = box.createDiv('study-months'), graph = box.createDiv('study-graph');
   const labels = [], shown = [];
   let col = -1, top = 0;
   for (; d <= today; d.setDate(d.getDate() + 1)) {
@@ -167,18 +159,18 @@ const whole = (times) => {
   }).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
 };
 
-const streak = (get) => {
+const streak = (get, goal = GOAL) => {
   const d = new Date();
   d.setHours(12, 0, 0, 0);
-  let n = get(key(d)) >= GOAL ? 1 : 0;
+  let n = get(key(d)) >= goal ? 1 : 0;
   for (;; n++) {
     d.setDate(d.getDate() - 1);
-    if (!(get(key(d)) >= GOAL)) return n;
+    if (!(get(key(d)) >= goal)) return n;
   }
 };
 
 const topics = (parts) => parts.flatMap((x) => x.trim().match(NAMED)?.[1].split(', ') ?? []);
-const how = (v) => [['in notes', v.notes], ['on the timer', v.timer], ['typed in, not counted', v.hand], ['before joining, not counted', v.old], ['waiting to count', v.late]].filter(([, n]) => n > 0).map(([s, n]) => [s, dur(n)]);
+const how = (v) => [['in notes', v.notes], ['on the timer', v.timer], ['typed in, not counted', v.hand], ['before joining, not counted', v.old]].filter(([, n]) => n > 0).map(([s, n]) => [s, dur(n)]);
 const sums = (lines) => lines.reduce((v, l) => {
   v[l.signed ? (l.timer ? 'timer' : 'notes') : 'hand'] += l.min;
   return v;
@@ -192,7 +184,7 @@ const split = (subjects, total) => {
 const pair = (el, a, b) => {
   const r = el.createDiv('dashboard-row');
   r.createSpan({ text: a });
-  r.createSpan({ cls: 'dashboard-side', text: b });
+  if (b) r.createSpan({ cls: 'dashboard-side', text: b });
   return r;
 };
 
@@ -205,17 +197,12 @@ function stats(el, title, total, groups) {
   }
 }
 
-function tidy(text) {
-  const num = (v) => Math.min(1440, Math.max(0, Math.round(Number(v)) || 0));
-  try {
-    return Object.fromEntries(Object.entries(JSON.parse(text)).map(([name, f]) => [name, {
-      joined: f.joined,
-      days: Object.fromEntries(Object.entries(f.days || {}).filter(([k]) => /^\d{4}-\d\d-\d\d$/.test(k)).map(([k, v]) => [k, {
-        ...Object.fromEntries(['min', 'notes', 'timer', 'hand', 'count'].map((n) => [n, num(v[n])])),
-        subjects: Object.fromEntries(Object.entries(v.subjects || {}).map(([s, m]) => [s, num(m)])),
-      }])),
-    }]));
-  } catch { return null; }
+function title(head, name, n, done, text) {
+  head.empty();
+  head.createSpan({ text: name });
+  const s = head.createSpan('study-streak');
+  s.createSpan({ cls: done ? 'study-first' : '', text: String(n) });
+  s.appendText(` day streak · ${text}`);
 }
 
 function insert(text, name, line) {
@@ -229,168 +216,137 @@ function insert(text, name, line) {
   return lines.join('\n') + '\n';
 }
 
-class Study extends MarkdownRenderChild {
-  constructor(plugin, el) { super(el); this.plugin = plugin; }
+class Tile extends MarkdownRenderChild {
+  constructor(plugin, el) { super(el); this.plugin = plugin; this.picked = null; this.width = 0; }
 
   onload() {
-    const el = this.containerEl, p = this.plugin;
-    el.addClass('study');
-    const bar = el.createDiv('study-bar');
-    this.status = bar.createSpan({ cls: 'study-status dashboard-link' });
-    this.status.addEventListener('click', (e) => { stop(e); p.open(LOG); });
-    this.streakEl = bar.createDiv('study-streak');
-    this.months = el.createDiv('study-months');
-    this.graph = el.createDiv('study-graph');
-    this.info = el.createDiv('study-stats');
-    const timer = el.createDiv('study-timer');
+    const p = this.plugin, el = this.containerEl;
+    el.addClass('dashboard-tile');
+    this.head = el.createDiv('dashboard-title');
+    this.body = el.createDiv();
+    this.setup();
+    p.tiles.add(this);
+    this.register(() => p.tiles.delete(this));
+    const ro = new ResizeObserver(() => {
+      if (el.clientWidth === this.width) return;
+      this.width = el.clientWidth;
+      this.draw();
+    });
+    ro.observe(el);
+    this.register(() => ro.disconnect());
+    this.draw();
+  }
+
+  pick(k) {
+    this.picked = this.picked === k ? null : k;
+    this.draw();
+  }
+
+  row(text, side, click) {
+    const r = pair(this.body, text, side);
+    if (click) {
+      r.addClass('dashboard-link');
+      r.addEventListener('click', (e) => { stop(e); click(); });
+    }
+    return r;
+  }
+}
+
+class Study extends Tile {
+  setup() {
+    const p = this.plugin, timer = this.containerEl.createDiv('study-timer');
+    this.head.addClass('dashboard-link');
+    this.head.addEventListener('click', (e) => { stop(e); p.open(LOG); });
+    this.heat = this.body.createDiv();
+    this.info = this.body.createDiv('study-stats');
     this.clock = timer.createEl('b');
     this.mins = timer.createEl('input', { type: 'number', attr: { min: 1, max: 600 } });
-    this.mins.value = String(p.data.focus);
     this.unit = timer.createSpan('dashboard-side');
     this.subject = timer.createEl('select', { cls: 'dropdown' });
     this.btn = timer.createEl('button');
-    const go = (e) => { stop(e); if (p.asking) return p.yes(); p.setMins(this.mins.value); this.mins.value = String(p.data.focus); p.focus(this.subject.value); this.subject.value = ''; };
+    const set = () => { p.setMins(this.mins.value); this.mins.value = String(p.data.focus); };
+    const go = (e) => {
+      stop(e);
+      if (p.asking) return p.yes();
+      set();
+      p.focus(this.subject.value);
+      this.subject.value = '';
+    };
+    set();
     this.btn.addEventListener('click', go);
-    this.mins.addEventListener('change', () => { p.setMins(this.mins.value); this.mins.value = String(p.data.focus); });
+    this.mins.addEventListener('change', set);
     this.mins.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(e); });
-    this.picked = null;
-    this.width = 0;
-    const ro = new ResizeObserver(() => { if (el.clientWidth !== this.width) this.draw(); });
-    ro.observe(el);
-    this.register(() => ro.disconnect());
-    p.views.add(this);
-    this.register(() => p.views.delete(this));
-    this.draw();
     p.logged();
   }
 
   tick() {
-    const p = this.plugin, m = p.data.sessions[STUDY], s = p.data.study, now = Date.now();
-    this.status.setText(!m && s && now - s.last <= IDLE_GAP ? `${STUDY} · now ${dur(minutes(s.last - s.start))}` : STUDY);
-    this.clock.setText(m ? clock(m.until ? Math.max(0, m.until - now) : now - m.start) : '');
-    this.clock.toggle(!!m);
-    this.mins.toggle(!m);
-    this.unit.setText(m ? m.subject || '' : 'min');
-    this.subject.toggle(!m && this.subject.options.length > 1);
-    this.btn.setText(m ? (p.asking ? 'still studying?' : 'stop') : 'focus');
-    this.btn.toggleClass('mod-cta', !m || !!p.asking);
-    this.streak();
-    if (this.picked === key(new Date())) this.detail();
-  }
-
-  detail() {
-    const k = this.picked, p = this.plugin, v = (p.days.get(k) || 0) + (k === key(new Date()) ? p.live() : 0);
-    if (this.detailed === `${k} ${v}`) return;
-    this.detailed = `${k} ${v}`;
-    stats(this.info, k && label(k), v, k ? p.stats(k) : []);
-  }
-
-  fill() {
-    const had = this.subject.value, all = ['', ...this.plugin.subjects()];
-    if ([...this.subject.options].map((o) => o.value).join('/') === all.join('/') && this.subject.options.length) return;
-    this.subject.empty();
-    for (const s of all) this.subject.createEl('option', { value: s, text: s || 'subject' });
-    this.subject.value = all.includes(had) ? had : '';
-  }
-
-  draw() {
-    this.fill();
-    this.detailed = null;
-    this.width = this.containerEl.clientWidth;
-    heat(this.graph, this.months, this.width, (k) => this.plugin.days.get(k) || 0, this.picked, (k) => { this.picked = this.picked === k ? null : k; this.draw(); });
-    this.shown = null;
-    this.detail();
-    this.tick();
-  }
-
-  streak() {
-    const days = this.plugin.days, now = key(new Date()), today = (days.get(now) || 0) + this.plugin.live();
-    const n = streak((k) => (k === now ? today : days.get(k)));
-    const done = today >= GOAL, s = `${n} ${done} ${today}`;
-    if (s === this.shown) return;
-    this.shown = s;
-    const el = this.streakEl;
-    el.empty();
-    el.toggleClass('is-done', done);
-    el.createEl('b', { text: String(n) });
-    el.createSpan({ text: ` day streak · ${done ? 'done today' : `${dur(GOAL - today)} to go`}` });
-  }
-}
-
-class Journal extends MarkdownRenderChild {
-  constructor(plugin, el) { super(el); this.plugin = plugin; }
-
-  onload() {
-    const el = this.containerEl, p = this.plugin;
-    el.addClass('dashboard-tile');
-    const bar = el.createDiv('study-bar');
-    bar.createSpan({ cls: 'study-status', text: 'journal' });
-    this.streak = bar.createDiv('study-streak');
-    this.months = el.createDiv('study-months');
-    this.graph = el.createDiv('study-graph');
-    this.info = el.createDiv('study-info');
-    const row = el.createDiv('study-timer');
-    this.today = row.createSpan('dashboard-side');
-    this.btn = row.createEl('button', { text: 'write' });
-    this.btn.addEventListener('click', (e) => { stop(e); p.app.commands.executeCommandById('daily-notes'); });
-    this.picked = null;
-    this.width = 0;
-    const ro = new ResizeObserver(() => { if (el.clientWidth !== this.width) this.draw(); });
-    ro.observe(el);
-    this.register(() => ro.disconnect());
-    p.tiles.add(this);
-    this.register(() => p.tiles.delete(this));
+    const p = this.plugin, m = p.data.session, now = [p.live(), !!m, !!p.asking].join();
+    if (m) this.clock.setText(clock(Math.max(0, m.until - Date.now())));
+    if (now === this.now) return;
+    this.now = now;
     this.draw();
   }
 
+  draw() {
+    const p = this.plugin, m = p.data.session, k = this.picked, today = key(new Date()), live = p.live();
+    const of = (d) => (p.days.get(d) || 0) + (d === today ? live : 0), done = of(today) >= GOAL;
+    title(this.head, !m && live ? `${STUDY} · now ${dur(live)}` : STUDY, streak(of), done, done ? 'done today' : `${dur(GOAL - of(today))} to go`);
+    heat(this.heat, this.width, of, k, (d) => this.pick(d));
+    stats(this.info, k && label(k), of(k), k ? p.stats(k) : []);
+    const all = ['', ...p.subjects()];
+    if ([...this.subject.options].map((o) => o.value).join('/') !== all.join('/') || !this.subject.options.length) {
+      this.subject.empty();
+      for (const s of all) this.subject.createEl('option', { value: s, text: s || 'subject' });
+    }
+    this.clock.toggle(!!m);
+    this.mins.toggle(!m);
+    this.unit.setText(m ? m.subject : 'min');
+    this.subject.toggle(!m && all.length > 1);
+    this.btn.setText(m ? (p.asking ? 'still studying?' : 'stop') : 'focus');
+    this.btn.toggleClass('mod-cta', !m || !!p.asking);
+  }
+}
+
+class Journal extends Tile {
+  setup() {
+    this.heat = this.body.createDiv();
+    this.info = this.body.createDiv('study-stats');
+    this.btn = this.containerEl.createEl('button', { text: 'write' });
+    this.btn.addEventListener('click', (e) => { stop(e); this.plugin.app.commands.executeCommandById('daily-notes'); });
+  }
+
   async draw() {
-    const p = this.plugin, words = await p.words(), today = key(new Date());
-    const count = (n) => `${n} word${n === 1 ? '' : 's'}`;
-    this.width = this.containerEl.clientWidth;
-    this.today.setText(label(today));
-    this.btn.toggleClass('mod-cta', !words.get(today));
-    heat(this.graph, this.months, this.width, (k) => words.get(k) || 0, this.picked, (k) => { this.picked = this.picked === k ? null : k; this.draw(); });
-    const d = new Date();
-    d.setHours(12, 0, 0, 0);
-    if (!words.get(today)) d.setDate(d.getDate() - 1);
-    let n = 0;
-    for (; words.get(key(d)); d.setDate(d.getDate() - 1)) n++;
-    this.streak.empty();
-    this.streak.toggleClass('is-done', !!words.get(today));
-    this.streak.createEl('b', { text: String(n) });
-    this.streak.createSpan({ text: ` day streak · ${count(words.get(today) || 0)} today` });
+    const words = await this.plugin.words(), today = key(new Date()), k = this.picked, of = (d) => words.get(d) || 0;
+    const count = (d) => `${of(d)} word${of(d) === 1 ? '' : 's'}`;
+    title(this.head, 'journal', streak(of, 1), of(today) > 0, count(today));
+    this.btn.toggleClass('mod-cta', !of(today));
+    heat(this.heat, this.width, of, k, (d) => this.pick(d));
     this.info.empty();
-    const k = this.picked;
     if (!k) return;
-    const [y, m, dd] = k.split('-'), w = words.get(k);
-    this.info.createSpan({ cls: 'dashboard-side', text: label(k) });
-    const s = this.info.createSpan({ text: w === undefined ? 'nothing' : count(w) });
-    if (w === undefined) return;
-    s.addClass('dashboard-link');
-    s.addEventListener('click', (e) => { stop(e); p.open(`${JOURNAL}/${dd}-${m}-${y}.md`); });
+    const r = pair(this.info, label(k), words.has(k) ? count(k) : 'nothing');
+    r.addClass('study-head');
+    if (!words.has(k)) return;
+    r.addClass('dashboard-link');
+    r.addEventListener('click', (e) => { stop(e); this.plugin.open(`${JOURNAL}/${k.split('-').reverse().join('-')}.md`); });
   }
 }
 
 const plain = (t) => t.replace(/@\{([^}]*)\}/g, '$1').replace(/@?\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, '$1').trim();
 
-class Quote extends MarkdownRenderChild {
-  constructor(plugin, el) { super(el); this.plugin = plugin; }
-
-  onload() {
+class Quote extends Tile {
+  setup() {
     this.containerEl.addClass('dashboard-quote');
-    this.plugin.tiles.add(this);
-    this.register(() => this.plugin.tiles.delete(this));
-    this.draw();
+    this.head.remove();
   }
 
   async draw() {
-    const p = this.plugin, f = p.file(QUOTES), el = this.containerEl;
-    const all = f ? (await p.app.vault.cachedRead(f)).split('\n').map((l) => l.match(/^- (.+)/)).filter(Boolean).map((m) => m[1]) : [];
+    const p = this.plugin, f = p.file(QUOTES), el = this.body;
+    const all = f ? [...(await p.app.vault.cachedRead(f)).matchAll(/^- (.+)$/gm)].map((m) => m[1]) : [];
     el.empty();
     if (!all.length) return el.setText(`add quotes to ${QUOTES}`);
-    const q = all[dayNo() % all.length], i = q.lastIndexOf(' - ');
-    el.createSpan({ text: i < 0 ? q : q.slice(0, i).trim() });
-    if (i >= 0) el.createSpan({ cls: 'dashboard-side', text: ` - ${q.slice(i + 3).trim()}` });
+    const [, q, by] = all[dayNo() % all.length].match(/^(.+?)(?: - ((?:(?! - ).)+))?$/);
+    el.createSpan({ text: q });
+    if (by) el.createSpan({ cls: 'dashboard-side', text: ` - ${by}` });
   }
 }
 
@@ -454,32 +410,6 @@ function due(text, today) {
 }
 
 const until = (n) => (n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`);
-
-class Tile extends MarkdownRenderChild {
-  constructor(plugin, el) { super(el); this.plugin = plugin; }
-
-  onload() {
-    const p = this.plugin;
-    this.containerEl.addClass('dashboard-tile');
-    this.head = this.containerEl.createDiv('dashboard-title');
-    this.body = this.containerEl.createDiv();
-    this.setup();
-    p.tiles.add(this);
-    this.register(() => p.tiles.delete(this));
-    this.draw();
-  }
-
-  row(text, side, click) {
-    const r = this.body.createDiv('dashboard-row');
-    r.createSpan({ text });
-    if (side) r.createSpan({ cls: 'dashboard-side', text: side });
-    if (click) {
-      r.addClass('dashboard-link');
-      r.addEventListener('click', (e) => { stop(e); click(); });
-    }
-    return r;
-  }
-}
 
 class Todo extends Tile {
   setup() {
@@ -579,7 +509,7 @@ class Dates extends Tile {
 
 class Cards extends Tile {
   setup() {
-    this.head.setText('cards');
+    this.head.remove();
     this.containerEl.addClass('dashboard-link');
     this.containerEl.addEventListener('click', (e) => {
       stop(e);
@@ -590,7 +520,7 @@ class Cards extends Tile {
   async draw() {
     const c = await this.plugin.decks();
     this.body.empty();
-    this.row([c.due && `${c.due} due`, c.fresh && `${c.fresh} new`].filter(Boolean).join(' · ') || 'nothing due');
+    this.row('cards', [c.due && `${c.due} due`, c.fresh && `${c.fresh} new`].filter(Boolean).join(' · ') || 'nothing due').addClass('study-head');
   }
 }
 
@@ -762,9 +692,7 @@ class Friends extends Tile {
   setup() {
     const p = this.plugin, el = this.containerEl;
     this.head.setText('friends');
-    this.picked = null;
     this.open = null;
-    this.width = 0;
     this.box = el.createEl('input', { type: 'text' });
     this.box.addEventListener('click', (e) => e.stopPropagation());
     this.box.addEventListener('keydown', async (e) => {
@@ -773,15 +701,11 @@ class Friends extends Tile {
       e.preventDefault();
       if (await p.join(this.box.value.trim())) this.box.value = '';
     });
-    const ro = new ResizeObserver(() => { if (el.clientWidth !== this.width) this.draw(); });
-    ro.observe(el);
-    this.register(() => ro.disconnect());
     p.sync(Date.now() - p.met > 60000);
   }
 
   draw() {
     const p = this.plugin, me = p.server()?.username, all = me ? Object.entries(p.friends) : [], others = all.filter(([name]) => name !== me);
-    this.width = this.containerEl.clientWidth;
     this.box.toggle(!p.data.invite || p.refused);
     this.box.placeholder = p.refused ? 'invite stopped working, paste a new one' : 'paste an invite';
     this.body.empty();
@@ -810,7 +734,7 @@ class Friends extends Tile {
     all.map(([name, f]) => [name, week[name] || 0, f.days])
       .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
       .forEach(([name, min, days], i) => {
-        const open = this.open === name, run = streak((d) => (days[d] ? days[d].min - days[d].hand : 0)), now = days[today]?.count;
+        const open = this.open === name, run = streak((d) => (days[d] ? days[d].min - (days[d].hand || 0) : 0)), now = days[today]?.count;
         const r = this.row(name, run ? `${run}d` : '-', () => { this.open = open ? null : name; this.picked = null; this.draw(); });
         r.addClass('study-row');
         r.createSpan({ cls: 'dashboard-side', text: now ? dur(now) : '-' });
@@ -823,14 +747,14 @@ class Friends extends Tile {
 
   friend(days, wins) {
     const el = this.body.createDiv('study-friend'), k = this.picked, from = key(monday()), sum = (n, all) => all.reduce((a, v) => a + (v[n] || 0), 0);
-    const months = el.createDiv('study-months'), graph = el.createDiv('study-graph'), info = el.createDiv('study-stats');
-    heat(graph, months, this.width, (d) => days[d]?.min || 0, k, (d) => { this.picked = k === d ? null : d; this.draw(); });
+    const box = el.createDiv(), info = el.createDiv('study-stats');
+    heat(box, this.width, (d) => days[d]?.min || 0, k, (d) => this.pick(d));
     const some = Object.entries(days).filter(([d]) => (k ? d === k : d >= from)).map(([, v]) => v), subjects = {};
     for (const v of some) for (const [s, n] of Object.entries(v.subjects)) subjects[s] = (subjects[s] || 0) + n;
-    const [total, notes, timer, hand, count] = ['min', 'notes', 'timer', 'hand', 'count'].map((n) => sum(n, some));
+    const [total, notes, timer, hand] = ['min', 'notes', 'timer', 'hand'].map((n) => sum(n, some));
     stats(info, k && label(k), total, [
       split(Object.entries(subjects).sort((a, b) => b[1] - a[1]), total),
-      how({ notes, timer, hand, old: total - notes - timer - hand, late: notes + timer - count }),
+      how({ notes, timer, hand, old: total - notes - timer - hand }),
       [['weeks won', String(wins)], ['all time', dur(sum('min', Object.values(days)))]],
     ]);
   }
@@ -978,12 +902,10 @@ function pack(sizer, renderer) {
 
 module.exports = class Dashboard extends Plugin {
   async onload() {
-    this.data = Object.assign({ sessions: {}, study: null, pending: {}, gone: [], done: [], focus: FOCUS }, await this.loadData());
-    for (const k of ['session', 'settings', 'timer']) delete this.data[k];
+    this.data = Object.assign({ session: null, study: null, pending: {}, gone: [], done: [], focus: FOCUS }, await this.loadData());
     this.data.gone = this.data.gone.filter((g) => Date.now() - g.at < GONE_FOR);
     this.days = new Map();
     this.lines = [];
-    this.views = new Set();
     this.tiles = new Set();
     this.packs = new Map();
     this.snap = new Map();
@@ -994,18 +916,12 @@ module.exports = class Dashboard extends Plugin {
     this.met = 0;
     this.refused = false;
     this.asking = null;
-    this.friends = await this.app.vault.adapter.read(FRIENDS).then(tidy).catch(() => null) || {};
+    this.friends = await this.app.vault.adapter.read(FRIENDS).then((t) => JSON.parse(t)).catch(() => ({}));
     this.addCommand({ id: 'open-dashboard', name: 'open dashboard', callback: () => this.goDashboard() });
     this.addCommand({ id: 'import-notes', name: 'import notes', callback: async () => {
       await this.app.plugins.enablePlugin('obsidian-importer');
       this.app.commands.executeCommandById('obsidian-importer:open-modal');
     } });
-    const box = this.app.commands.commands['app:open-sandbox-vault'];
-    if (box) {
-      const own = box.callback;
-      box.callback = () => { try { this.sandbox(); } catch { own(); } };
-      this.register(() => { box.callback = own; });
-    }
     const block = (type, make) => this.registerMarkdownCodeBlockProcessor(type, (_, el, ctx) => {
       if (ctx.sourcePath !== DASHBOARD) return ctx.addChild(make(el));
       if (ctx.containerEl?.closest('.cm-editor')) return;
@@ -1030,7 +946,6 @@ module.exports = class Dashboard extends Plugin {
       this.registerEvent(this.app.workspace.on('layout-change', () => this.mark()));
       this.read();
       this.mark();
-      this.decks();
       await this.logged();
       const files = v.getMarkdownFiles().filter((f) => studied(f.path) || inside(f.path, INBOX));
       const texts = await Promise.all(files.map((f) => v.cachedRead(f)));
@@ -1045,6 +960,7 @@ module.exports = class Dashboard extends Plugin {
       this.registerEvent(this.app.metadataCache.on('changed', (f, _, c) => { if (tagged(c?.frontmatter)) this.hubs(); }));
       this.hubs();
       this.ready = true;
+      this.soon();
       await this.idle();
       this.sync(true);
       idle(() => this.warm(), 500);
@@ -1060,17 +976,21 @@ module.exports = class Dashboard extends Plugin {
     const a = this.app.vault.adapter, path = `${this.app.vault.configDir}/graph.json`;
     const opts = g?.options || (await a.exists(path) ? JSON.parse(await a.read(path)) : {});
     const groups = opts.colorGroups || (opts.colorGroups = []);
+    const had = this.data.hubs || groups.map((x) => x.query);
     let added = false;
     for (const f of this.app.vault.getMarkdownFiles()) {
-      if (SKIP.concat(SANDBOX).some((d) => inside(f.path, d))) continue;
+      if (SKIP.some((d) => inside(f.path, d))) continue;
       if (!tagged(this.app.metadataCache.getFileCache(f)?.frontmatter)) continue;
       const query = grouped(f);
-      if (groups.some((x) => x.query === query)) continue;
+      if (had.includes(query)) continue;
+      had.push(query);
       const used = groups.map((x) => x.color?.rgb);
       groups.push({ query, color: { a: 1, rgb: COLOURS.find((c) => !used.includes(c)) ?? COLOURS[groups.length % COLOURS.length] } });
       added = true;
     }
+    this.data.hubs = had;
     if (!added) return;
+    this.save();
     if (g?.saveOptions) await g.saveOptions();
     else await a.write(path, JSON.stringify(opts, null, 2));
   }
@@ -1211,9 +1131,9 @@ module.exports = class Dashboard extends Plugin {
   }
 
   going() {
-    const m = this.data.sessions[STUDY], s = m || this.data.study;
+    const m = this.data.session, s = m || this.data.study;
     if (!s) return null;
-    const end = m ? Math.min(m.yes ?? m.start, m.until ?? Infinity) : s.last;
+    const end = m ? Math.min(m.yes, m.until) : s.last;
     const min = minus([s.start, end], this.data.done).reduce((n, [a, b]) => n + minutes(b - a), 0);
     return min > 0 ? { k: key(new Date(s.start)), min, names: topics([`focus: ${m?.subject || ''}`, ...list(s.work)]), timer: !!m, signed: true } : null;
   }
@@ -1250,26 +1170,25 @@ module.exports = class Dashboard extends Plugin {
     this.data.unsent = false;
     const of = this.owners(), by = new Map(), days = {};
     for (const l of this.lines.concat(this.going() ?? [])) by.set(l.k, [...(by.get(l.k) || []), l]);
-    for (const [k, lines] of by) days[k] = { min: lines.reduce((n, l) => n + l.min, 0), ...sums(lines), subjects: Object.fromEntries(whole(this.times(lines, of))) };
+    for (const [k, lines] of by) days[k] = { ...sums(lines), subjects: Object.fromEntries(whole(this.times(lines, of))) };
     const r = await this.call(u, 'PUT', `${u.username}.json`, JSON.stringify({ days }));
     if (r?.status !== 200 || JSON.parse(r.text).held) this.data.unsent = true;
     this.save();
   }
 
   async meet() {
-    const u = this.server(), r = await this.call(u, 'GET'), all = r?.status === 200 && tidy(r.text);
+    const u = this.server(), r = await this.call(u, 'GET');
     this.met = Date.now();
     if (r) this.refused = r.status === 401;
-    if (all && JSON.stringify(all) !== JSON.stringify(this.friends)) {
-      this.friends = all;
-      await this.app.vault.adapter.write(FRIENDS, JSON.stringify(all));
-      this.views.forEach((v) => v.draw());
+    if (r?.status === 200) {
+      this.friends = JSON.parse(r.text);
+      await this.app.vault.adapter.write(FRIENDS, r.text);
+      if (!this.friends[u.username]?.joined && !this.data.unsent) {
+        this.data.unsent = true;
+        this.synced = 0;
+      }
     }
-    if (all && !all[u.username]?.joined && !this.data.unsent) {
-      this.data.unsent = true;
-      this.synced = 0;
-    }
-    this.tiles.forEach((t) => { if (t instanceof Friends) t.draw(); });
+    this.draw();
   }
 
   async words() {
@@ -1385,12 +1304,8 @@ module.exports = class Dashboard extends Plugin {
   }
 
   async beat(t, w) {
-    const m = this.data.sessions[STUDY];
-    let into = m?.work;
-    if (m) {
-      m.yes = Math.max(m.yes ?? 0, t);
-      this.hush();
-    }
+    let into = this.data.session?.work;
+    this.here(t);
     if (!into) {
       if (this.data.study && t - this.data.study.last > IDLE_GAP) await this.flush();
       const s = this.data.study || (this.data.study = { start: t, last: t, work: empty() });
@@ -1398,16 +1313,21 @@ module.exports = class Dashboard extends Plugin {
       into = s.work;
     }
     into.cards += w.cards || 0;
-    for (const k of KINDS) {
-      into[k] = into[k] || [];
-      for (const n of w[k] || []) if (!into[k].includes(n)) into[k].push(n);
-    }
+    for (const k of KINDS) for (const n of w[k] || []) if (!into[k].includes(n)) into[k].push(n);
     this.save();
+  }
+
+  here(t) {
+    const m = this.data.session;
+    if (!m) return;
+    m.yes = Math.max(m.yes, t);
+    this.hush();
   }
 
   pend(path, t, text) {
     const p = this.data.pending[path] || (this.data.pending[path] = { spans: [], text: '' });
     const last = p.spans[p.spans.length - 1];
+    this.here(t);
     if (last && t - last[1] <= IDLE_GAP) last[1] = t;
     else p.spans.push([t, t]);
     if (text !== undefined) p.text = notesOf(text);
@@ -1528,17 +1448,17 @@ module.exports = class Dashboard extends Plugin {
     if (this.busy) return;
     this.busy = true;
     try {
-      const s = this.data.sessions[STUDY], now = Date.now();
-      if (!s) {
-        if (this.data.study) await this.flush();
-        this.data.sessions[STUDY] = { start: now, work: empty(), until: now + this.data.focus * 60000, subject };
-      } else {
-        delete this.data.sessions[STUDY];
+      const s = this.data.session, now = Date.now();
+      if (s) {
+        this.data.session = null;
         this.hush();
-        const yes = s.yes ?? s.start, over = s.until ? Math.min(now, s.until) : now, end = over - yes > CHECK_END ? yes : over;
+        const over = Math.min(now, s.until), end = over - s.yes > CHECK_END ? s.yes : over;
         const pieces = minus([s.start, end], this.data.done).filter(([a, b]) => minutes(b - a) >= 1);
         pieces.forEach((x) => this.remember(x));
-        if (pieces.length) await this.append(pieces.map(([a, b]) => entry(a, b, [s.subject ? `focus: ${s.subject}` : s.until ? 'focus' : 'stopwatch', ...list(s.work)])));
+        if (pieces.length) await this.append(pieces.map(([a, b]) => entry(a, b, [s.subject ? `focus: ${s.subject}` : 'focus', ...list(s.work)])));
+      } else {
+        if (this.data.study) await this.flush();
+        this.data.session = { start: now, yes: now, until: now + this.data.focus * 60000, subject, work: empty() };
       }
       await this.saveData(this.data);
     } finally {
@@ -1556,12 +1476,12 @@ module.exports = class Dashboard extends Plugin {
   }
 
   finish() {
-    const f = this.data.sessions[STUDY];
-    if (!this.ready || this.busy || !f?.until) return;
-    const now = Date.now(), yes = f.yes ?? f.start, check = f.until - yes > CHECK_END;
-    if (check && now - yes >= CHECK_END) new Notice('no answer, focus stopped');
+    const f = this.data.session;
+    if (!this.ready || this.busy || !f) return;
+    const now = Date.now(), check = f.until - f.yes > CHECK_END;
+    if (check && now - f.yes >= CHECK_END) new Notice('no answer, focus stopped');
     else if (now >= f.until) new Notice('focus done');
-    else return check && now - yes >= CHECK_EVERY && this.ask();
+    else return check && now - f.yes >= CHECK_EVERY && this.ask();
     this.focus();
   }
 
@@ -1575,10 +1495,7 @@ module.exports = class Dashboard extends Plugin {
   }
 
   yes() {
-    const m = this.data.sessions[STUDY];
-    if (!m || !this.asking) return;
-    m.yes = Date.now();
-    this.hush();
+    this.here(Date.now());
     this.save();
     this.ticks();
   }
@@ -1591,17 +1508,14 @@ module.exports = class Dashboard extends Plugin {
 
   ticks() {
     const day = dayNo();
-    if (this.day && this.day !== day) {
-      this.views.forEach((v) => v.draw());
-      this.soon();
-    }
+    if (this.day && this.day !== day) this.soon();
     this.day = day;
-    this.views.forEach((v) => v.tick());
+    this.tiles.forEach((t) => t.tick?.());
   }
 
   live() {
-    const now = Date.now(), m = this.data.sessions[STUDY], s = this.data.study;
-    if (m) return minutes((m.until ? Math.min(now, m.until) : now) - m.start);
+    const now = Date.now(), m = this.data.session, s = this.data.study;
+    if (m) return minutes(Math.min(now, m.until) - m.start);
     return s && now - s.last <= IDLE_GAP ? minutes(s.last - s.start) : 0;
   }
 
@@ -1636,10 +1550,12 @@ module.exports = class Dashboard extends Plugin {
     window.clearTimeout(this.redraw);
     this.redraw = window.setTimeout(() => {
       this.scanning = null;
-      this.decks();
-      this.tiles.forEach((t) => t.draw());
-      this.views.forEach((v) => v.fill());
+      this.draw();
     }, 1000);
+  }
+
+  draw() {
+    this.tiles.forEach((t) => t.draw());
   }
 
   async append(lines) {
@@ -1672,7 +1588,7 @@ module.exports = class Dashboard extends Plugin {
           spans.set(k, [...had, span]);
         }
         days.set(k, (days.get(k) || 0) + min);
-        lines.push({ k, min, cards: +(l.match(/ · (\d+) cards?\b/)?.[1] || 0), names: topics(l.split(' · ').slice(1)), timer: / · (focus|stopwatch)\b/.test(l), signed: !!code && !!mac && k >= recent && code === await mac(l) });
+        lines.push({ k, min, cards: +(l.match(/ · (\d+) cards?\b/)?.[1] || 0), names: topics(l.split(' · ').slice(1)), timer: / · focus\b/.test(l), signed: !!code && !!mac && k >= recent && code === await mac(l) });
       }
     }
     this.days = days;
@@ -1684,7 +1600,7 @@ module.exports = class Dashboard extends Plugin {
       this.sharing = window.setTimeout(() => this.sync(true), 5000);
     }
     this.text = text;
-    this.views.forEach((v) => v.draw());
+    this.draw();
   }
 
   async claude(prompt) {
@@ -1696,26 +1612,6 @@ module.exports = class Dashboard extends Plugin {
     if (!ok) return new Notice('couldn\'t open a terminal');
     const skill = (text.match(/^\/([\w-]+)/) || [])[1];
     if (CHAT.includes(skill)) this.follow(text.slice(1).replace(/[,·]/g, ' ').replace(/\s+/g, ' ').trim(), Date.now());
-  }
-
-  sandbox() {
-    const { ipcRenderer } = require('electron'), cp = require('child_process'), fs = require('fs'), path = require('path');
-    const dir = this.app.vault.adapter.getBasePath(), box = path.join(dir, SANDBOX);
-    if (!Object.values(ipcRenderer.sendSync('vault-list')).some((v) => v.path === box && v.open)) {
-      const cfg = this.app.vault.configDir, id = 'obsidian-importer', mine = `${cfg}/plugins/${id}/`;
-      const files = cp.execFileSync('git', ['ls-files', '-z', '--', cfg], { cwd: dir, windowsHide: true }).toString().split('\0')
-        .filter((f) => f && (!f.startsWith(`${cfg}/plugins/`) || f.startsWith(mine)));
-      fs.rmSync(box, { recursive: true, force: true });
-      fs.mkdirSync(path.join(box, cfg), { recursive: true });
-      for (const f of [...files, `${mine}data.json`]) {
-        const from = path.join(dir, f), to = path.join(box, f);
-        if (!fs.existsSync(from)) continue;
-        fs.mkdirSync(path.dirname(to), { recursive: true });
-        fs.copyFileSync(from, to);
-      }
-      fs.writeFileSync(path.join(box, cfg, 'community-plugins.json'), JSON.stringify([id]));
-    }
-    ipcRenderer.sendSync('vault-open', box, false);
   }
 
   follow(what, at) {

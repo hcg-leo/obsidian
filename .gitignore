@@ -15,7 +15,6 @@
 !/notes/journal/.keep
 /kanbans/+/*
 !/kanbans/+/.keep
-/sandbox/
 /.trash/
 /.snapshots/
 /reply.md
