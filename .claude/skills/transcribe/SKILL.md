@@ -9,7 +9,7 @@ pictures into text. follow `.claude/CLAUDE.md`.
 
 argument: $ARGUMENTS
 
-0. sync to get what the phone added, in powershell: `Start-Process "obsidian://advanced-uri?vault=$(Split-Path -Leaf $PWD)&commandid=remotely-save%3Astart-sync"; Start-Sleep 5`. a picture still missing: wait a few seconds and look again
+0. sync to get what the phone added, in powershell: `Start-Process "obsidian://sync?vault=$([uri]::EscapeDataString((Split-Path -Leaf $PWD)))"; Start-Sleep 5`. a picture still missing: wait a few seconds and look again
 1. the note named, or else `school/` notes embedding a picture (`png`, `jpg`, `jpeg`, `webp`), newest first. several: ask
 2. replace each embed with its text, in place
    - words exactly as written. unreadable: the best guess from the context and the vault's notes

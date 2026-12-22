@@ -35,8 +35,7 @@
       "**/*.excalidraw.md",
       "templates/",
       "onenote/",
-      "kanbans/",
-      "sandbox/"
+      "kanbans/"
     ],
     "openRandomNote": false,
     "autoNextNote": false,

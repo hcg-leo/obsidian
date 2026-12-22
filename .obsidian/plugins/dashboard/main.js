@@ -8,6 +8,7 @@ const QUOTES = 'notes/quotes.md';
 const JOURNAL = 'notes/journal';
 const TASKS = 'kanbans/tasks.md';
 const TODO = 'to-do';
+const DONE = 'completed';
 const INBOX = 'inbox';
 const SCHOOL = 'school';
 const MISTAKES = 'school/mistakes';
@@ -39,6 +40,7 @@ const COLOURS = [0xa3be8c, 0xebcb8b, 0x81a1c1, 0xd08770, 0xb48ead, 0xbf616a, 0x8
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 const WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 const NAMED = /^(?:\d+ cards?|notes|summaries|read|rnote|claude|focus): (.+)$/;
+const NONE = `make a folder in ${SCHOOL} for each subject`;
 const LINE = /^- (\d\d)-(\d\d)-(\d{4})(?: (\d\d?):(\d\d)(?:-(\d\d?):(\d\d))?)?(?: (?:(\d+)h)?(?:(\d+)m)?)?/;
 const inside = (path, dir) => (dir && path.startsWith(`${dir}/`) ? path.slice(dir.length + 1).split('/') : null);
 const idle = (fn, ms = 0) => window.setTimeout(() => (window.requestIdleCallback ? window.requestIdleCallback(fn, { timeout: 1000 }) : fn()), ms);
@@ -69,6 +71,13 @@ const grouped = (f) => (f.parent?.name === f.basename
 const minutes = (ms) => Math.round(ms / 60000);
 const entry = (a, b, done) => [`- ${day(new Date(a))} ${time(new Date(a))}-${time(new Date(b))} ${dur(minutes(b - a))}`, ...done].join(' · ');
 const stop = (e) => { e.preventDefault(); e.stopPropagation(); };
+const link = (el, go) => {
+  el.addClass('dashboard-link');
+  el.tabIndex = 0;
+  el.addEventListener('click', (e) => { stop(e); go(); });
+  el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target === el) { stop(e); go(); } });
+  return el;
+};
 const monday = (at = new Date()) => {
   const d = new Date(at);
   d.setHours(0, 0, 0, 0);
@@ -116,8 +125,9 @@ const list = (w) => {
   return [cards, ...Object.entries({ notes, summaries, rnote, read, claude }).map(([k, v]) => v.length && `${k}: ${v.join(', ')}`)].filter(Boolean);
 };
 
-function heat(box, width, value, picked, pick) {
-  const weeks = Math.max(1, Math.min(53, Math.floor((width + 2) / CELL)));
+function heat(box, value, picked, pick, say = dur) {
+  box.addClass('study-heat');
+  const weeks = Math.max(1, Math.min(53, Math.floor((box.parentElement.clientWidth - 30) / CELL)));
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   const d = monday();
@@ -136,7 +146,7 @@ function heat(box, width, value, picked, pick) {
     shown.push([k, v]);
   }
   for (const [k, v] of shown) {
-    const c = graph.createDiv({ cls: `l${level(v, top)}` });
+    const c = graph.createDiv({ cls: `l${level(v, top)}`, attr: { 'aria-label': `${label(k)} · ${say(v)}`, 'data-tooltip-position': 'top' } });
     c.toggleClass('is-picked', k === picked);
     c.addEventListener('click', (e) => { stop(e); pick(k); });
   }
@@ -226,7 +236,7 @@ class Tile extends MarkdownRenderChild {
     const p = this.plugin, el = this.containerEl;
     el.addClass('dashboard-tile');
     this.head = el.createDiv('dashboard-title');
-    this.body = el.createDiv();
+    this.body = el.createDiv('dashboard-body');
     this.setup();
     p.tiles.add(this);
     this.register(() => p.tiles.delete(this));
@@ -247,19 +257,14 @@ class Tile extends MarkdownRenderChild {
 
   row(text, side, click) {
     const r = pair(this.body, text, side);
-    if (click) {
-      r.addClass('dashboard-link');
-      r.addEventListener('click', (e) => { stop(e); click(); });
-    }
-    return r;
+    return click ? link(r, click) : r;
   }
 }
 
 class Study extends Tile {
   setup() {
     const p = this.plugin, timer = this.containerEl.createDiv('study-timer');
-    this.head.addClass('dashboard-link');
-    this.head.addEventListener('click', (e) => { stop(e); p.open(LOG); });
+    link(this.head, () => p.open(LOG));
     this.heat = this.body.createDiv();
     this.info = this.body.createDiv('study-stats');
     this.clock = timer.createEl('b');
@@ -294,7 +299,7 @@ class Study extends Tile {
     const p = this.plugin, m = p.data.session, k = this.picked, today = key(new Date()), live = p.live();
     const of = (d) => (p.days.get(d) || 0) + (d === today ? live : 0), done = of(today) >= GOAL;
     title(this.head, !m && live ? `${STUDY} · now ${dur(live)}` : STUDY, streak(of), done, done ? 'done today' : `${dur(GOAL - of(today))} to go`);
-    heat(this.heat, this.width, of, k, (d) => this.pick(d));
+    heat(this.heat, of, k, (d) => this.pick(d));
     stats(this.info, k && label(k), of(k), k ? p.stats(k) : []);
     const all = ['', ...p.subjects()];
     if ([...this.subject.options].map((o) => o.value).join('/') !== all.join('/') || !this.subject.options.length) {
@@ -320,17 +325,15 @@ class Journal extends Tile {
 
   async draw() {
     const words = await this.plugin.words(), today = key(new Date()), k = this.picked, of = (d) => words.get(d) || 0;
-    const count = (d) => `${of(d)} word${of(d) === 1 ? '' : 's'}`;
+    const say = (n) => `${n} word${n === 1 ? '' : 's'}`, count = (d) => say(of(d));
     title(this.head, 'journal', streak(of, 1), of(today) > 0, count(today));
     this.btn.toggleClass('mod-cta', !of(today));
-    heat(this.heat, this.width, of, k, (d) => this.pick(d));
+    heat(this.heat, of, k, (d) => this.pick(d), say);
     this.info.empty();
     if (!k) return;
     const r = pair(this.info, label(k), words.has(k) ? count(k) : 'nothing');
     r.addClass('study-head');
-    if (!words.has(k)) return;
-    r.addClass('dashboard-link');
-    r.addEventListener('click', (e) => { stop(e); this.plugin.open(`${JOURNAL}/${k.split('-').reverse().join('-')}.md`); });
+    if (words.has(k)) link(r, () => this.plugin.open(`${JOURNAL}/${k.split('-').reverse().join('-')}.md`));
   }
 }
 
@@ -338,8 +341,8 @@ const plain = (t) => t.replace(/@\{([^}]*)\}/g, '$1').replace(/@?\[\[(?:[^\]|]*\
 
 class Quote extends Tile {
   setup() {
-    this.containerEl.addClass('dashboard-quote');
     this.head.remove();
+    link(this.containerEl, () => this.plugin.open(QUOTES)).addClass('dashboard-quote');
   }
 
   async draw() {
@@ -353,27 +356,37 @@ class Quote extends Tile {
   }
 }
 
-function todo(text) {
-  const lines = text.split('\n'), i = lines.findIndex((l) => l.startsWith('## ') && named(l.slice(3)) === TODO);
-  const out = [];
-  if (i < 0) return out;
-  for (const l of lines.slice(i + 1)) {
-    if (/^(## |\*\*\*|%%)/.test(l)) break;
-    const m = l.match(/^- \[ \] (.*)/);
-    if (m) out.push(plain(m[1]));
-  }
-  return out;
-}
-
-function card(text, line) {
-  const lines = text.split('\n');
-  const i = lines.findIndex((l) => l.startsWith('## ') && named(l.slice(3)) === TODO);
+const lane = (lines, name) => {
+  const i = lines.findIndex((l) => l.startsWith('## ') && named(l.slice(3)) === name);
   if (i < 0) return null;
   let j = i + 1;
   while (j < lines.length && !/^(## |\*\*\*|%%)/.test(lines[j])) j++;
-  while (j > i + 1 && !lines[j - 1].trim()) j--;
-  lines.splice(j, 0, ...(j === i + 1 ? ['', line] : [line]));
+  return [i + 1, j];
+};
+
+const todo = (text) => {
+  const lines = text.split('\n'), at = lane(lines, TODO);
+  return at ? lines.slice(...at).flatMap((l) => l.match(/^- \[ \] (.*)/)?.[1] ?? []) : [];
+};
+
+function card(text, name, add) {
+  const lines = text.split('\n'), at = lane(lines, name);
+  if (!at) return null;
+  let [i, j] = at;
+  while (j > i && !lines[j - 1].trim()) j--;
+  lines.splice(j, 0, ...(j === i ? ['', ...add] : add));
   return lines.join('\n');
+}
+
+function shift(text, raw, done) {
+  const lines = text.split('\n'), at = lane(lines, done ? TODO : DONE), line = `- [${done ? ' ' : 'x'}] ${raw}`.trimEnd();
+  const i = at ? lines.slice(...at).findIndex((l) => l.trimEnd() === line) : -1;
+  if (i < 0) return text;
+  let n = 1;
+  while (/^(\t| {4})/.test(lines[at[0] + i + n] ?? '')) n++;
+  const moved = lines.splice(at[0] + i, n);
+  moved[0] = `- [${done ? 'x' : ' '}] ${raw}`;
+  return card(lines.join('\n'), done ? DONE : TODO, moved);
 }
 
 const EVENT = /^- (\d\d)-(\d\d)-(\d{4})\s+(.+)$/;
@@ -418,10 +431,9 @@ class Todo extends Tile {
   setup() {
     const p = this.plugin;
     this.head.setText('tasks');
-    this.containerEl.addClass('dashboard-link');
-    this.containerEl.addEventListener('click', (e) => { stop(e); p.open(TASKS); });
+    this.done = [];
+    link(this.head, () => p.open(TASKS));
     const input = this.containerEl.createEl('input', { type: 'text', attr: { placeholder: 'add a task' } });
-    input.addEventListener('click', (e) => e.stopPropagation());
     input.addEventListener('keydown', async (e) => {
       if (e.key === 'Escape') return input.blur();
       if (e.key !== 'Enter' || !input.value.trim()) return;
@@ -434,18 +446,33 @@ class Todo extends Tile {
   }
 
   async draw() {
-    const f = this.plugin.file(TASKS), all = f ? todo(await this.plugin.app.vault.read(f)) : [];
+    const f = this.plugin.file(TASKS), all = f ? todo(await this.plugin.app.vault.read(f)) : [], today = dayNo();
+    this.done = this.done.filter((x) => x.day === today);
     this.body.empty();
-    if (!all.length) return this.row('nothing to do');
-    for (const c of all) this.row(c);
+    if (!all.length && !this.done.length) return this.row('nothing to do');
+    for (const raw of all) this.task(raw, null);
+    for (const x of this.done) this.task(x.raw, x);
+  }
+
+  task(raw, was) {
+    const p = this.plugin, r = this.row(plain(raw), '', () => p.open(TASKS)), box = r.createEl('input', { type: 'checkbox', cls: 'task-list-item-checkbox' });
+    r.prepend(box);
+    r.toggleClass('is-done', !!was);
+    box.checked = !!was;
+    box.addEventListener('click', (e) => e.stopPropagation());
+    box.addEventListener('change', async () => {
+      const ok = await p.moveTask(raw, !was);
+      if (was) this.done.remove(was);
+      else if (ok) this.done.push({ raw, day: dayNo() });
+      this.draw();
+    });
   }
 }
 
 class Dates extends Tile {
   setup() {
     this.head.setText('calendar');
-    this.head.addClass('dashboard-link');
-    this.head.addEventListener('click', (e) => { stop(e); this.plugin.open(CALENDAR); });
+    link(this.head, () => this.plugin.open(CALENDAR));
     const [date, text] = this.form(this.containerEl, async (d, what) => {
       if (!what) return text.focus();
       text.value = '';
@@ -458,7 +485,7 @@ class Dates extends Tile {
 
   form(el, save, cancel) {
     const add = el.createDiv('dashboard-add');
-    const date = add.createEl('input', { type: 'date' });
+    const date = add.createEl('input', { type: 'date', attr: { required: true } });
     const text = add.createEl('input', { type: 'text', attr: { placeholder: 'add an event' } });
     let typed = false;
     date.addEventListener('pointerdown', () => { typed = false; });
@@ -513,11 +540,7 @@ class Dates extends Tile {
 class Cards extends Tile {
   setup() {
     this.head.remove();
-    this.containerEl.addClass('dashboard-link');
-    this.containerEl.addEventListener('click', (e) => {
-      stop(e);
-      this.plugin.app.commands.executeCommandById('obsidian-spaced-repetition:srs-review-flashcards');
-    });
+    link(this.containerEl, () => this.plugin.app.commands.executeCommandById('obsidian-spaced-repetition:srs-review-flashcards'));
   }
 
   async draw() {
@@ -530,7 +553,7 @@ class Cards extends Tile {
 class Claude extends Tile {
   setup() {
     this.head.setText('claude');
-    if (!Platform.isDesktopApp) return this.row('opens on desktop');
+    if (!Platform.isDesktopApp || !Platform.isWin) return this.row('opens on windows');
     const input = this.containerEl.createEl('input', { type: 'text', attr: { placeholder: '/summarise /quiz /mark /transcribe' } });
     for (const ev of ['click', 'pointerdown']) input.addEventListener(ev, (e) => e.stopPropagation());
     input.addEventListener('keydown', (e) => {
@@ -587,7 +610,7 @@ class AddTest extends Modal {
   onOpen() {
     const p = this.plugin, el = this.contentEl, subjects = p.subjects();
     this.titleEl.setText('add test');
-    if (!subjects.length) return el.setText(`no subject folders in ${SCHOOL}`);
+    if (!subjects.length) return el.setText(NONE);
     const v = { subject: subjects.includes(p.data.subject) ? p.data.subject : subjects[0], topic: '', score: '', date: new Date(), term: '' };
     const topics = el.createEl('datalist', { attr: { id: 'dashboard-test-topics' } });
     const fill = () => {
@@ -620,12 +643,14 @@ class AddTest extends Modal {
     });
     fill();
     const go = () => {
-      if (!v.topic.trim()) return fields.topic.focus();
+      const topic = v.topic.replace(/[\\/:*?"<>|#^[\]]/g, ' ').replace(/\s+/g, ' ').trim();
+      if (!topic) return fields.topic.focus();
       const got = v.score.replace(/\s+/g, '');
       if (score(got) === null) return fields.score.focus();
       this.close();
-      p.addTest(v.subject, v.topic.trim(), got, v.date, v.term);
+      p.addTest(v.subject, topic, got, v.date, v.term);
     };
+    new Setting(el).addButton((b) => b.setButtonText('add').setCta().onClick(go));
     el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); go(); } });
     window.setTimeout(() => fields.topic.focus(), 0);
   }
@@ -644,12 +669,11 @@ class Subject extends Modal {
     if (c) this.contentEl.createDiv({ cls: c.by ? (c.by > 0 ? 'is-good' : 'is-bad') : 'dashboard-side', text: c.by ? `${c.by > 0 ? 'up' : 'down'} ${Math.abs(c.by)}% since ${c.since}` : `same as ${c.since}` });
     const table = this.contentEl.createEl('table');
     for (const t of all) {
-      const tr = table.createEl('tr', { cls: 'dashboard-link' }), g = grade(t.pct);
+      const tr = link(table.createEl('tr'), () => { this.close(); p.app.workspace.getLeaf(false).openFile(t.file); });
       tr.createEl('td', { text: t.file.basename });
       tr.createEl('td', { cls: 'dashboard-side', text: t.term || day(new Date(t.at)) });
       tr.createEl('td', { cls: shade(t.pct), text: `${Math.round(t.pct)}%` });
-      tr.createEl('td', { cls: shade(t.pct), text: String(g) });
-      tr.addEventListener('click', () => { this.close(); p.app.workspace.getLeaf(false).openFile(t.file); });
+      tr.createEl('td', { cls: shade(t.pct), text: String(grade(t.pct)) });
     }
   }
 
@@ -681,7 +705,7 @@ class Subjects extends Tile {
     const side = ev ? `test ${until(ev.n)}` : next && (next.pct === undefined ? next.subject : `${Math.round(next.pct)}%`);
     if (next) this.row(`revise · ${next.name}`, side, () => p.open(next.file.path));
     else if (least) this.row(`revise · ${least}`, side, hubOf(least));
-    if (!rows.length) return this.row('no tests yet');
+    if (!rows.length) return this.row(subjects.length ? 'no tests yet' : NONE);
     for (const s of rows) {
       const has = pct.has(s), t = Math.round(week.get(s) || 0);
       this.row(s, t ? dur(t) : '-', has ? () => new Subject(p, s).open() : hubOf(s))
@@ -723,7 +747,6 @@ class Friends extends Tile {
     this.head.setText('friends');
     this.open = null;
     this.box = el.createEl('input', { type: 'text' });
-    this.box.addEventListener('click', (e) => e.stopPropagation());
     this.box.addEventListener('keydown', async (e) => {
       if (e.key === 'Escape') return this.box.blur();
       if (e.key !== 'Enter' || !this.box.value.trim()) return;
@@ -777,9 +800,9 @@ class Friends extends Tile {
   friend(days, wins) {
     const el = this.body.createDiv('study-friend'), k = this.picked, from = key(monday()), sum = (n, all) => all.reduce((a, v) => a + (v[n] || 0), 0);
     const box = el.createDiv(), info = el.createDiv('study-stats');
-    heat(box, this.width, (d) => days[d]?.min || 0, k, (d) => this.pick(d));
+    heat(box, (d) => days[d]?.min || 0, k, (d) => this.pick(d));
     const some = Object.entries(days).filter(([d]) => (k ? d === k : d >= from)).map(([, v]) => v), subjects = {};
-    for (const v of some) for (const [s, n] of Object.entries(v.subjects)) subjects[s] = (subjects[s] || 0) + n;
+    for (const v of some) for (const [s, n] of Object.entries(v.subjects)) subjects[named(s)] = (subjects[named(s)] || 0) + n;
     const [total, notes, timer, hand] = ['min', 'notes', 'timer', 'hand'].map((n) => sum(n, some));
     stats(info, k && label(k), total, [
       split(Object.entries(subjects).sort((a, b) => b[1] - a[1]), total),
@@ -885,10 +908,9 @@ async function ink(app, el, file) {
   if (!el.querySelector('svg')) el.setText(`can't read ${file.name}`);
 }
 
-const rnote = (app, file) => {
+const rnote = async (app, file) => {
   if (!Platform.isDesktopApp) return;
-  run(RNOTE_APP, [require('path').join(app.vault.adapter.getBasePath(), file.path)])
-    .then((ok) => { if (!ok) new Notice(`no rnote at ${RNOTE_APP}`); });
+  if (!await run(RNOTE_APP, [require('path').join(app.vault.adapter.getBasePath(), file.path)])) app.openWithDefaultApp(file.path);
 };
 
 class InkView extends FileView {
@@ -974,6 +996,9 @@ module.exports = class Dashboard extends Plugin {
     } });
     this.addCommand({ id: 'choose-tiles', name: 'choose tiles', callback: () => new Choose(this).open() });
     this.addCommand({ id: 'update-vault', name: 'update vault', callback: () => this.update() });
+    const sync = 'remotely-save:start-sync', old = 'obsidian-advanced-uri', { enabledPlugins, manifests } = this.app.plugins, run = () => this.app.commands.executeCommandById(sync);
+    this.registerObsidianProtocolHandler('sync', run);
+    if (!enabledPlugins.has(old) || !manifests[old]) this.registerObsidianProtocolHandler('advanced-uri', (q) => { if (q.commandid === sync) run(); });
     this.hide();
     const block = (type, make) => this.registerMarkdownCodeBlockProcessor(type, (_, el, ctx) => {
       if (ctx.sourcePath !== DASHBOARD) return ctx.addChild(make(el));
@@ -999,6 +1024,9 @@ module.exports = class Dashboard extends Plugin {
       this.registerEvent(this.app.workspace.on('layout-change', () => this.mark()));
       this.read();
       this.mark();
+      let used = false;
+      this.app.workspace.iterateRootLeaves((l) => { used = used || l.getViewState().type !== 'empty'; });
+      if (!used) this.goDashboard();
       await this.logged();
       const files = v.getMarkdownFiles().filter((f) => studied(f.path) || inside(f.path, INBOX));
       const texts = await Promise.all(files.map((f) => v.cachedRead(f)));
@@ -1136,25 +1164,25 @@ module.exports = class Dashboard extends Plugin {
     return this.app.vault.create(path, text);
   }
 
-  async open(path) {
-    const ws = this.app.workspace, f = this.file(path);
-    if (!f) return new Notice(`no ${path}`);
+  async show(path) {
+    const ws = this.app.workspace;
     let open = null;
-    ws.iterateAllLeaves((l) => { if (!open && l.view?.file?.path === f.path) open = l; });
-    if (!open) return ws.getLeaf(false).openFile(f);
+    ws.iterateAllLeaves((l) => { if (!open && (l.view?.file?.path ?? l.getViewState().state?.file) === path) open = l; });
+    if (!open) return false;
     await ws.revealLeaf(open);
     ws.setActiveLeaf(open, { focus: true });
+    return true;
+  }
+
+  async open(path) {
+    const f = this.file(path);
+    if (!f) return new Notice(`no ${path}`);
+    if (!await this.show(path)) await this.app.workspace.getLeaf(false).openFile(f);
   }
 
   async goDashboard() {
     const ws = this.app.workspace, f = this.file(DASHBOARD);
-    if (!f) return;
-    let open = null;
-    ws.iterateAllLeaves((l) => { if (!open && (l.view?.file?.path === DASHBOARD || l.getViewState().state?.file === DASHBOARD)) open = l; });
-    if (open) {
-      await ws.revealLeaf(open);
-      return ws.setActiveLeaf(open, { focus: true });
-    }
+    if (!f || await this.show(DASHBOARD)) return;
     const blank = ws.getLeavesOfType('empty').find((l) => l.getRoot() === ws.rootSplit);
     await (blank || ws.getLeaf('tab')).openFile(f, { active: true, state: { mode: 'preview' } });
   }
@@ -1387,17 +1415,18 @@ module.exports = class Dashboard extends Plugin {
     });
   }
 
-  async addTask(text) {
+  async board(edit, name) {
     const f = this.file(TASKS);
-    if (!f) return new Notice(`no ${TASKS}`);
-    let found = true;
-    await this.app.vault.process(f, (t) => {
-      const out = card(t, `- [ ] ${text}`);
-      found = out !== null;
-      return found ? out : t;
-    });
-    if (!found) new Notice(`no ${TODO} list in ${TASKS}`);
+    if (!f) return void new Notice(`no ${TASKS}`);
+    let out;
+    await this.app.vault.process(f, (t) => (out = edit(t)) ?? t);
+    if (out === null) new Notice(`no ${name} list in ${TASKS}`);
+    return out !== null;
   }
+
+  addTask(text) { return this.board((t) => card(t, TODO, [`- [ ] ${text}`]), TODO); }
+
+  moveTask(raw, done) { return this.board((t) => shift(t, raw, done), done ? DONE : TODO); }
 
   save() {
     window.clearTimeout(this.saving);
@@ -1720,7 +1749,6 @@ module.exports = class Dashboard extends Plugin {
   }
 
   async claude(prompt) {
-    if (!Platform.isDesktopApp || !Platform.isWin) return new Notice('claude opens on windows only');
     const dir = this.app.vault.adapter.getBasePath();
     const text = prompt.replace(/"/g, '\'').replace(/\\+$/, '');
     const ok = await run('wt.exe', ['-d', dir, 'claude', ...(text ? [text.replace(/;/g, '\\;')] : [])], { cwd: dir })

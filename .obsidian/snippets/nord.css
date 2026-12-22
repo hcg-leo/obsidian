@@ -174,8 +174,11 @@
   --callout-padding: 8px 12px;
   --callout-title-weight: 600;
   --callout-blend-mode: normal;
+  --callout-content-indent: 0px;
   --embed-border-left: 1px solid #3b4252;
   --embed-padding: 0 0 0 12px;
+  --metadata-label-font: var(--font-text);
+  --metadata-input-font: var(--font-text);
 
   --nav-item-size: 13px;
   --nav-item-color: #a3abb9;
@@ -274,6 +277,9 @@
 .workspace-tab-header-inner-icon,
 .prompt-instructions,
 .callout-icon,
+.metadata-add-button,
+.metadata-property-icon,
+.metadata-container:not(.is-collapsed) .metadata-properties-heading,
 .nav-folder:has(> .nav-folder-title[data-path="onenote"]),
 .nav-folder:has(> .nav-folder-title[data-path="dashboard"]),
 body .workspace-leaf-content[data-type="kanban"] > .view-header {
@@ -308,6 +314,14 @@ body .workspace-leaf-content[data-type="kanban"] > .view-header {
   display: none;
 }
 
+.workspace-tab-header:not([data-type="markdown"]) .workspace-tab-header-inner-title {
+  text-transform: lowercase;
+}
+
+.titlebar-button-container.mod-right {
+  background: transparent !important;
+}
+
 .workspace-tab-header-inner-close-button {
   opacity: 0;
 }
@@ -325,6 +339,9 @@ body .workspace-leaf-content[data-type="kanban"] > .view-header {
   background: none;
   padding: 0;
   color: var(--text-faint);
+  font-size: inherit;
+  letter-spacing: 0;
+  align-self: baseline;
   font-weight: 400;
   text-transform: lowercase;
 }
@@ -338,6 +355,24 @@ body .workspace-leaf-content[data-type="kanban"] > .view-header {
 .cm-s-obsidian .cm-underline {
   text-decoration-thickness: 1px;
   text-underline-offset: 3px;
+}
+
+.markdown-rendered blockquote {
+  padding-inline-start: 12px;
+}
+
+.modal-title {
+  margin-bottom: 8px;
+}
+
+.metadata-property-key-input {
+  height: auto !important;
+  padding-left: 4px !important;
+  line-height: inherit !important;
+}
+
+.is-phone .metadata-property-key-input {
+  padding-left: 0 !important;
 }
 
 .callout {
@@ -359,21 +394,17 @@ button:not(.clickable-icon):not(.mobile-toolbar-option):hover,
   border-color: var(--text-faint);
 }
 
-button.mod-cta {
-  background-color: transparent;
+button.mod-cta:not(.clickable-icon):not(.mobile-toolbar-option) {
   color: var(--text-accent);
-  border-color: var(--text-muted);
 }
 
-button.mod-cta:hover,
-button.mod-warning:hover {
-  background-color: var(--background-modifier-hover);
-}
-
-button.mod-warning {
-  background-color: transparent;
+button.mod-warning:not(.clickable-icon):not(.mobile-toolbar-option) {
   color: var(--text-error);
-  border-color: var(--text-error);
+}
+
+:is(a, button, select, .clickable-icon, input[type="checkbox"], .checkbox-container):focus-visible,
+.checkbox-container:focus-within {
+  outline: 1px solid var(--text-accent);
 }
 
 input:focus,
@@ -433,6 +464,15 @@ body:not(.is-phone) .kanban-plugin__board .kanban-plugin__lane-placeholder {
   border-bottom: 1px solid var(--background-modifier-border);
 }
 
+.kanban-plugin__lane-grip,
+.kanban-plugin__lane-collapse {
+  order: 1;
+}
+
+.kanban-plugin__item-button-plus {
+  margin-inline-end: 1ch;
+}
+
 .kanban-plugin__item,
 .kanban-plugin__item-content-wrapper,
 .kanban-plugin__item-title-wrapper {
@@ -479,6 +519,62 @@ body:not(.is-phone) .kanban-plugin__board .kanban-plugin__lane-placeholder {
   background: var(--background-modifier-hover) !important;
 }
 
+.sr-deck-container .sr-tree-stats-count {
+  border: 0 !important;
+}
+
+.sr-deck-container .sr-header-row > .tree-item-self {
+  border-bottom-style: solid;
+}
+
+.sr-deck-container .sr-header-row * {
+  font-size: inherit !important;
+  font-weight: 400 !important;
+}
+
+.sr-card-container {
+  --internal-side-padding: 16px;
+}
+
+.sr-content hr {
+  border-top-style: solid !important;
+  backdrop-filter: none !important;
+}
+
+.sr-card-toolbar :is(.sr-bg-green, .sr-bg-blue, .sr-bg-red, .sr-bg-yellow) {
+  border: 0 !important;
+}
+
+.sr-response {
+  gap: 0 !important;
+  padding: 0 !important;
+}
+
+.sr-response > .sr-response-button {
+  border: 0 !important;
+}
+
+.sr-response > .sr-response-button:not(:first-child, .sr-show-answer-button, .sr-show-answer-button + *) {
+  border-left: 1px solid var(--background-modifier-border) !important;
+}
+
+.sr-response-button::after {
+  right: 8px !important;
+  bottom: auto !important;
+  height: auto !important;
+  padding: 0 !important;
+  font-size: inherit !important;
+  color: var(--text-faint) !important;
+}
+
+.sr-response > .sr-response-button:focus-visible {
+  outline-offset: -1px;
+}
+
+.sr-deck-icon {
+  display: none !important;
+}
+
 .sr-fg-green,
 .sr-fg-blue,
 .sr-fg-red,
@@ -494,7 +590,20 @@ body:not(.is-phone) .kanban-plugin__board .kanban-plugin__lane-placeholder {
   display: none;
 }
 
+.modal-title,
+.modal button,
+.menu-item-title,
+.setting-item-name,
+.vertical-tab-header-group-title,
+.vertical-tab-nav-item,
+.empty-state,
+.graph-controls,
+.prompt-input::placeholder,
+.prompt:has(.prompt-input[placeholder^="Select a command"]) .suggestion-item,
+.sr-deck-container,
+.sr-deck-container select,
 .sr-response-button,
+.sr-response-button::after,
 .kanban-plugin__new-item-button {
   text-transform: lowercase;
 }

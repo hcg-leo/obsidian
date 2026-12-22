@@ -66,7 +66,7 @@ class Settings extends PluginSettingTab {
 
 module.exports = class Lock extends Plugin {
   async onload() {
-    this.data = Object.assign({ hash: null, paths: [] }, await this.loadData());
+    this.data = Object.assign({ hash: null, paths: ['notes/journal'] }, await this.loadData());
     if ('password' in this.data) {
       this.data.hash = this.data.password ? await hash(this.data.password) : null;
       delete this.data.password;
