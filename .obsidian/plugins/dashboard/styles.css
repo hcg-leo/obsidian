@@ -42,7 +42,10 @@
 .study-stats { margin-top: 0.5em; }
 .study-stats:empty { display: none; }
 .study-stats > div + div { margin-top: 0.5em; }
-.study-friend + .study-friend { margin-top: 1.5em; }
+.study-friend { margin-top: 1.5em; }
+.dashboard-row + .study-today { margin-top: 0.5em; }
+.study-time { min-width: 7ch; text-align: right; }
+.dashboard-row.is-me, .dashboard-row.is-me .dashboard-side { color: var(--text-accent); }
 .study-today { white-space: normal; }
 .study-timer { display: flex; align-items: center; gap: 0.5em; margin-top: 0.75em; }
 .study-timer b { color: var(--text-accent); }

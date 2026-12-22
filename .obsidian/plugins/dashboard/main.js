@@ -25,6 +25,8 @@ const IDLE_GAP = 5 * 60000;
 const INPUT_WINDOW = 2 * 60000;
 const BEAT_EVERY = 15000;
 const SYNC_EVERY = 5 * 60000;
+const CHECK_EVERY = 20 * 60000;
+const CHECK_END = 30 * 60000;
 const REMEMBER = 30 * 86400000;
 const GONE_FOR = 7 * 86400000;
 const CELL = 12;
@@ -65,8 +67,8 @@ const grouped = (f) => (f.parent?.name === f.basename
 const minutes = (ms) => Math.round(ms / 60000);
 const entry = (a, b, done) => [`- ${day(new Date(a))} ${time(new Date(a))}-${time(new Date(b))} ${dur(minutes(b - a))}`, ...done].join(' · ');
 const stop = (e) => { e.preventDefault(); e.stopPropagation(); };
-const monday = () => {
-  const d = new Date();
+const monday = (at = new Date()) => {
+  const d = new Date(at);
   d.setHours(0, 0, 0, 0);
   d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
   return d;
@@ -172,6 +174,23 @@ const whole = (times) => {
   }).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
 };
 
+const streak = (get) => {
+  const d = new Date();
+  d.setHours(12, 0, 0, 0);
+  let n = get(key(d)) >= GOAL ? 1 : 0;
+  for (;; n++) {
+    d.setDate(d.getDate() - 1);
+    if (!(get(key(d)) >= GOAL)) return n;
+  }
+};
+
+const topics = (parts) => parts.flatMap((x) => x.trim().match(NAMED)?.[1].split(', ') ?? []);
+const how = (v) => [['notes', v.notes], ['timer', v.timer], ['by hand', v.hand]].filter(([, n]) => n > 0).map(([s, n]) => [s, dur(n)]);
+const sums = (lines) => lines.reduce((v, l) => {
+  v[l.signed ? (l.timer ? 'timer' : 'notes') : 'hand'] += l.min;
+  return v;
+}, { notes: 0, timer: 0, hand: 0 });
+
 const split = (subjects, total) => {
   const other = subjects.reduce((n, [, v]) => n - v, total);
   return [...subjects, ['other', other]].filter(([, v]) => v > 0).map(([s, v]) => [s, dur(v)]);
@@ -181,21 +200,29 @@ const pair = (el, a, b) => {
   const r = el.createDiv('dashboard-row');
   r.createSpan({ text: a });
   r.createSpan({ cls: 'dashboard-side', text: b });
+  return r;
 };
 
-function stats(el, k, total, rows) {
+function stats(el, k, total, groups) {
   el.empty();
   if (!k) return;
   pair(el, label(k), dur(total));
-  const all = el.createDiv();
-  for (const [name, v] of rows) pair(all, name, v);
+  for (const rows of groups.filter((g) => g.length)) {
+    const all = el.createDiv();
+    for (const [name, v] of rows) pair(all, name, v);
+  }
 }
 
 function tidy(text) {
   const num = (v) => Math.min(1440, Math.max(0, Math.round(Number(v)) || 0));
   try {
-    return Object.fromEntries(Object.entries(JSON.parse(text).days).filter(([k]) => /^\d{4}-\d\d-\d\d$/.test(k))
-      .map(([k, v]) => [k, { min: num(v.min), subjects: Object.fromEntries(Object.entries(v.subjects || {}).map(([s, m]) => [s, num(m)])) }]));
+    return Object.fromEntries(Object.entries(JSON.parse(text)).map(([name, f]) => [name, {
+      joined: f.joined,
+      days: Object.fromEntries(Object.entries(f.days || {}).filter(([k]) => /^\d{4}-\d\d-\d\d$/.test(k)).map(([k, v]) => [k, {
+        ...Object.fromEntries(['min', 'notes', 'timer', 'hand', 'count'].map((n) => [n, num(v[n])])),
+        subjects: Object.fromEntries(Object.entries(v.subjects || {}).map(([s, m]) => [s, num(m)])),
+      }])),
+    }]));
   } catch { return null; }
 }
 
@@ -230,7 +257,7 @@ class Study extends MarkdownRenderChild {
     this.unit = timer.createSpan('dashboard-side');
     this.subject = timer.createEl('select', { cls: 'dropdown' });
     this.btn = timer.createEl('button');
-    const go = (e) => { stop(e); p.setMins(this.mins.value); this.mins.value = String(p.data.focus); p.focus(this.subject.value); this.subject.value = ''; };
+    const go = (e) => { stop(e); if (p.asking) return p.yes(); p.setMins(this.mins.value); this.mins.value = String(p.data.focus); p.focus(this.subject.value); this.subject.value = ''; };
     this.btn.addEventListener('click', go);
     this.mins.addEventListener('change', () => { p.setMins(this.mins.value); this.mins.value = String(p.data.focus); });
     this.mins.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(e); });
@@ -253,8 +280,8 @@ class Study extends MarkdownRenderChild {
     this.mins.toggle(!m);
     this.unit.setText(m ? m.subject || '' : 'min');
     this.subject.toggle(!m && this.subject.options.length > 1);
-    this.btn.setText(m ? 'stop' : 'focus');
-    this.btn.toggleClass('mod-cta', !m);
+    this.btn.setText(m ? (p.asking ? 'still studying?' : 'stop') : 'focus');
+    this.btn.toggleClass('mod-cta', !m || !!p.asking);
     this.streak();
     if (this.picked === key(new Date())) this.detail();
   }
@@ -285,15 +312,8 @@ class Study extends MarkdownRenderChild {
   }
 
   streak() {
-    const days = this.plugin.days, today = (days.get(key(new Date())) || 0) + this.plugin.live();
-    let n = today >= GOAL ? 1 : 0;
-    const d = new Date();
-    d.setHours(12, 0, 0, 0);
-    for (;;) {
-      d.setDate(d.getDate() - 1);
-      if ((days.get(key(d)) || 0) < GOAL) break;
-      n++;
-    }
+    const days = this.plugin.days, now = key(new Date()), today = (days.get(now) || 0) + this.plugin.live();
+    const n = streak((k) => (k === now ? today : days.get(k)));
     const done = today >= GOAL, s = `${n} ${done} ${today}`;
     if (s === this.shown) return;
     this.shown = s;
@@ -767,19 +787,48 @@ class Friends extends Tile {
   }
 
   draw() {
-    const p = this.plugin, all = p.data.invite ? Object.entries(p.friends) : [];
+    const p = this.plugin, me = p.server()?.username, all = me ? Object.entries(p.friends) : [], others = all.filter(([name]) => name !== me);
     this.width = this.containerEl.clientWidth;
     this.box.toggle(!p.data.invite || p.refused);
     this.box.placeholder = p.refused ? 'invite stopped working, paste a new one' : 'paste an invite';
     this.body.empty();
-    if (p.data.invite && !p.refused && !all.length) this.row('no friends yet');
-    for (const [name, days] of all) this.friend(name, days);
+    if (me && !p.refused && !others.length) this.row('no friends yet');
+    if (others.length) this.board(all, me);
+    for (const [name, f] of others) this.friend(name, f.days);
+  }
+
+  board(all, me) {
+    const weeks = new Map(), now = key(monday()), last = new Date(monday().setDate(monday().getDate() - 7)), wins = {};
+    for (const [name, f] of all) {
+      for (const [k, v] of Object.entries(f.days)) {
+        if (!v.count) continue;
+        const w = key(monday(`${k}T12:00`)), sum = weeks.get(w) || weeks.set(w, {}).get(w);
+        sum[name] = (sum[name] || 0) + v.count;
+      }
+    }
+    const won = (w) => {
+      const sum = weeks.get(w) || {}, top = Math.max(0, ...Object.values(sum));
+      return [Object.keys(sum).filter((n) => sum[n] === top), top];
+    };
+    for (const w of weeks.keys()) if (w < now) for (const n of won(w)[0]) wins[n] = (wins[n] || 0) + 1;
+    const left = 7 - ((new Date().getDay() + 6) % 7), el = this.body.createDiv('study-board'), week = weeks.get(now) || {};
+    pair(el, 'this week', left === 1 ? 'last day' : `${left} days left`);
+    all.map(([name, f]) => [name, week[name] || 0, streak((k) => (f.days[k] ? f.days[k].min - f.days[k].hand : 0))])
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .forEach(([name, min, days], i) => {
+        const r = pair(el, `${i + 1} ${name}`, days ? `${days} day streak` : '');
+        r.createSpan({ cls: 'study-time', text: dur(min) });
+        r.toggleClass('is-me', name === me);
+      });
+    const [names, top] = won(key(last));
+    const list = Object.entries(wins).sort((a, b) => b[1] - a[1]).map((x) => x.join(' ')).join(' · ');
+    for (const line of [top && `last week ${names.join(' and ')} ${dur(top)}`, list && `weeks won ${list}`]) if (line) el.createDiv({ cls: 'dashboard-side study-today', text: line });
   }
 
   friend(name, days) {
     const el = this.body.createDiv('study-friend'), today = key(new Date()), from = key(monday()), k = this.picked[name];
     const sum = (since) => Object.entries(days).reduce((n, [d, v]) => n + (d >= since ? v.min : 0), 0);
-    const of = (d) => split(Object.entries(days[d]?.subjects || {}), days[d]?.min || 0);
+    const of = (d) => split(Object.entries(days[d]?.subjects || {}).sort((a, b) => b[1] - a[1]), days[d]?.min || 0), text = (rows) => rows.map((x) => x.join(' ')).join(' · ');
     const bar = el.createDiv('study-bar'), now = days[today]?.min || 0;
     bar.createSpan({ cls: 'study-status', text: name });
     const side = bar.createDiv('study-streak');
@@ -788,9 +837,14 @@ class Friends extends Tile {
     side.createSpan({ text: ' today' });
     const months = el.createDiv('study-months'), graph = el.createDiv('study-graph'), info = el.createDiv('study-stats');
     heat(graph, months, this.width, (d) => days[d]?.min || 0, k, (d) => { this.picked[name] = k === d ? null : d; this.draw(); });
-    if (k) return stats(info, k, days[k]?.min || 0, of(k));
+    if (k) {
+      const v = days[k] || {}, late = (v.notes || 0) + (v.timer || 0) - (v.count || 0);
+      return stats(info, k, v.min || 0, [of(k), how(v), late > 0 ? [['not counted yet', dur(late)]] : []]);
+    }
     pair(info, `week ${dur(sum(from))}`, `total ${dur(sum(''))}`);
-    if (now) info.createDiv({ cls: 'dashboard-side study-today', text: of(today).map((x) => x.join(' ')).join(' · ') });
+    const week = Object.entries(days).filter(([d]) => d >= from).map(([, v]) => v), all = {};
+    for (const n of ['notes', 'timer', 'hand']) all[n] = week.reduce((a, v) => a + v[n], 0);
+    for (const line of [text(how(all)), now && `today ${text(of(today))}`]) if (line) info.createDiv({ cls: 'dashboard-side study-today', text: line });
   }
 }
 
@@ -951,7 +1005,8 @@ module.exports = class Dashboard extends Plugin {
     this.synced = 0;
     this.met = 0;
     this.refused = false;
-    this.friends = await this.app.vault.adapter.read(FRIENDS).then((t) => JSON.parse(t)).catch(() => ({}));
+    this.asking = null;
+    this.friends = await this.app.vault.adapter.read(FRIENDS).then(tidy).catch(() => null) || {};
     this.addCommand({ id: 'open-dashboard', name: 'open dashboard', callback: () => this.goDashboard() });
     this.addCommand({ id: 'import-notes', name: 'import notes', callback: async () => {
       await this.app.plugins.enablePlugin('obsidian-importer');
@@ -1047,6 +1102,7 @@ module.exports = class Dashboard extends Plugin {
     window.clearTimeout(this.redraw);
     window.clearTimeout(this.saving);
     window.clearTimeout(this.sharing);
+    this.hush();
     this.saveData(this.data);
     this.app.workspace.iterateAllLeaves((l) => l.view?.containerEl?.removeClass('dashboard-page'));
     this.packs.forEach((stop) => stop());
@@ -1145,12 +1201,15 @@ module.exports = class Dashboard extends Plugin {
     const lengths = [...timed, ...lines.filter((l) => !l.span).map((l) => l.min)];
     const cards = lines.reduce((n, l) => n + l.cards, 0);
     return [
-      ...split(whole(this.times(lines)), this.days.get(k) || 0),
-      now && ['now', dur(now)],
-      lengths.length && ['sessions', String(lengths.length)],
-      lengths.length > 1 && ['longest', dur(Math.max(...lengths))],
-      cards && ['cards', String(cards)],
-    ].filter(Boolean);
+      split(whole(this.times(lines)), this.days.get(k) || 0),
+      how(this.friends[this.server()?.username]?.days[k] || {}),
+      [
+        now && ['now', dur(now)],
+        lengths.length && ['sessions', String(lengths.length)],
+        lengths.length > 1 && ['longest', dur(Math.max(...lengths))],
+        cards && ['cards', String(cards)],
+      ].filter(Boolean),
+    ];
   }
 
   server(invite = this.data.invite) {
@@ -1160,8 +1219,23 @@ module.exports = class Dashboard extends Plugin {
     } catch { return null; }
   }
 
+  async mac() {
+    const u = this.server(), enc = new TextEncoder();
+    if (!u) return null;
+    const secret = await crypto.subtle.importKey('raw', enc.encode(u.password), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    return async (line) => [...new Uint8Array(await crypto.subtle.sign('HMAC', secret, enc.encode(line)))].slice(0, 4).map((b) => b.toString(16).padStart(2, '0')).join('');
+  }
+
+  going() {
+    const m = this.data.sessions[STUDY], s = m || this.data.study;
+    if (!s) return null;
+    const end = m ? Math.min(m.yes ?? m.start, m.until ?? Infinity) : s.last;
+    const min = minus([s.start, end], this.data.done).reduce((n, [a, b]) => n + minutes(b - a), 0);
+    return min > 0 ? { k: key(new Date(s.start)), min, names: topics([`focus: ${m?.subject || ''}`, ...list(s.work)]), timer: !!m, signed: true } : null;
+  }
+
   async call(u, method, path = '', body = undefined) {
-    const headers = { Authorization: `Basic ${btoa(`${u.username}:${u.password}`)}`, 'Cache-Control': 'no-cache', ...(method === 'PROPFIND' && { Depth: '1' }) };
+    const headers = { Authorization: `Basic ${btoa(`${u.username}:${u.password}`)}`, 'Cache-Control': 'no-cache' };
     try {
       return await requestUrl({ url: `${u.origin}/${path}`, method, headers, body, throw: false });
     } catch { return null; }
@@ -1170,8 +1244,8 @@ module.exports = class Dashboard extends Plugin {
   async join(invite) {
     const u = this.server(invite);
     if (!u) return void new Notice('that isn\'t an invite');
-    const r = await this.call(u, 'PROPFIND');
-    if (r?.status !== 207) return void new Notice(r?.status === 401 ? 'that invite doesn\'t work' : 'can\'t reach the server');
+    const r = await this.call(u, 'GET');
+    if (r?.status !== 200) return void new Notice(r?.status === 401 ? 'that invite doesn\'t work' : 'can\'t reach the server');
     Object.assign(this.data, { invite, unsent: true });
     await this.saveData(this.data);
     await this.sync(true);
@@ -1181,6 +1255,7 @@ module.exports = class Dashboard extends Plugin {
   async sync(now) {
     if (!this.server() || (!now && Date.now() - this.synced < SYNC_EVERY)) return;
     this.synced = Date.now();
+    if (this.going()) this.data.unsent = true;
     await this.share();
     if (document.visibilityState === 'visible' && [...this.tiles].some((t) => t instanceof Friends)) await this.meet();
   }
@@ -1190,26 +1265,25 @@ module.exports = class Dashboard extends Plugin {
     if (!u || !this.ready || !this.data.unsent) return;
     this.data.unsent = false;
     const of = this.owners(), by = new Map(), days = {};
-    for (const l of this.lines) by.set(l.k, [...(by.get(l.k) || []), l]);
-    for (const [k, lines] of by) days[k] = { min: this.days.get(k), subjects: Object.fromEntries(whole(this.times(lines, of))) };
+    for (const l of this.lines.concat(this.going() ?? [])) by.set(l.k, [...(by.get(l.k) || []), l]);
+    for (const [k, lines] of by) days[k] = { min: lines.reduce((n, l) => n + l.min, 0), ...sums(lines), subjects: Object.fromEntries(whole(this.times(lines, of))) };
     const r = await this.call(u, 'PUT', `${u.username}.json`, JSON.stringify({ days }));
-    if (!r || r.status >= 300) this.data.unsent = true;
+    if (r?.status !== 200 || JSON.parse(r.text).held) this.data.unsent = true;
     this.save();
   }
 
   async meet() {
-    const u = this.server(), r = await this.call(u, 'PROPFIND');
+    const u = this.server(), r = await this.call(u, 'GET'), all = r?.status === 200 && tidy(r.text);
     this.met = Date.now();
     if (r) this.refused = r.status === 401;
-    if (r?.status === 207) {
-      const names = [...new DOMParser().parseFromString(r.text, 'text/xml').getElementsByTagNameNS('DAV:', 'href')]
-        .map((h) => h.textContent.match(/^\/([a-z0-9]+)\.json$/)?.[1]).filter((n) => n && n !== u.username).sort();
-      const got = await Promise.all(names.map((n) => this.call(u, 'GET', `${n}.json`)));
-      const all = Object.fromEntries(names.map((n, i) => [n, (got[i]?.status === 200 && tidy(got[i].text)) || this.friends[n]]).filter(([, v]) => v));
-      if (JSON.stringify(all) !== JSON.stringify(this.friends)) {
-        this.friends = all;
-        await this.app.vault.adapter.write(FRIENDS, JSON.stringify(all));
-      }
+    if (all && JSON.stringify(all) !== JSON.stringify(this.friends)) {
+      this.friends = all;
+      await this.app.vault.adapter.write(FRIENDS, JSON.stringify(all));
+      this.views.forEach((v) => v.draw());
+    }
+    if (all && !all[u.username]?.joined && !this.data.unsent) {
+      this.data.unsent = true;
+      this.synced = 0;
     }
     this.tiles.forEach((t) => { if (t instanceof Friends) t.draw(); });
   }
@@ -1327,7 +1401,12 @@ module.exports = class Dashboard extends Plugin {
   }
 
   async beat(t, w) {
-    let into = this.data.sessions[STUDY]?.work;
+    const m = this.data.sessions[STUDY];
+    let into = m?.work;
+    if (m) {
+      m.yes = Math.max(m.yes ?? 0, t);
+      this.hush();
+    }
     if (!into) {
       if (this.data.study && t - this.data.study.last > IDLE_GAP) await this.flush();
       const s = this.data.study || (this.data.study = { start: t, last: t, work: empty() });
@@ -1471,7 +1550,8 @@ module.exports = class Dashboard extends Plugin {
         this.data.sessions[STUDY] = { start: now, work: empty(), until: now + this.data.focus * 60000, subject };
       } else {
         delete this.data.sessions[STUDY];
-        const end = s.until ? Math.min(now, s.until) : now;
+        this.hush();
+        const yes = s.yes ?? s.start, over = s.until ? Math.min(now, s.until) : now, end = over - yes > CHECK_END ? yes : over;
         const pieces = minus([s.start, end], this.data.done).filter(([a, b]) => minutes(b - a) >= 1);
         pieces.forEach((x) => this.remember(x));
         if (pieces.length) await this.append(pieces.map(([a, b]) => entry(a, b, [s.subject ? `focus: ${s.subject}` : s.until ? 'focus' : 'stopwatch', ...list(s.work)])));
@@ -1493,9 +1573,36 @@ module.exports = class Dashboard extends Plugin {
 
   finish() {
     const f = this.data.sessions[STUDY];
-    if (!this.ready || this.busy || !f || !f.until || Date.now() < f.until) return;
-    new Notice('focus done');
+    if (!this.ready || this.busy || !f?.until) return;
+    const now = Date.now(), yes = f.yes ?? f.start, check = f.until - yes > CHECK_END;
+    if (check && now - yes >= CHECK_END) new Notice('no answer, focus stopped');
+    else if (now >= f.until) new Notice('focus done');
+    else return check && now - yes >= CHECK_EVERY && this.ask();
     this.focus();
+  }
+
+  ask() {
+    if (this.asking) return;
+    const text = 'still studying?', note = new Notice(`${text} click for yes`, 0);
+    note.containerEl.addEventListener('click', () => this.yes());
+    const alert = Platform.isDesktopApp && new Notification(text, { body: 'click for yes', requireInteraction: true });
+    if (alert) alert.onclick = () => this.yes();
+    this.asking = () => { note.hide(); if (alert) alert.close(); };
+  }
+
+  yes() {
+    const m = this.data.sessions[STUDY];
+    if (!m || !this.asking) return;
+    m.yes = Date.now();
+    this.hush();
+    this.save();
+    this.ticks();
+  }
+
+  hush() {
+    const done = this.asking;
+    this.asking = null;
+    if (done) done();
   }
 
   ticks() {
@@ -1552,7 +1659,8 @@ module.exports = class Dashboard extends Plugin {
   }
 
   async append(lines) {
-    const f = this.file(LOG);
+    const f = this.file(LOG), mac = await this.mac();
+    if (mac) lines = await Promise.all(lines.map(async (l) => `${l} %%${await mac(l)}%%`));
     const add = (t) => lines.reduce((acc, l) => insert(acc, STUDY, l), t);
     if (f) await this.app.vault.process(f, add);
     else await this.make(LOG, add(''));
@@ -1562,8 +1670,12 @@ module.exports = class Dashboard extends Plugin {
   async refresh() {
     const days = new Map(), lines = [], spans = new Map(), f = this.file(LOG), text = f ? await this.app.vault.read(f) : '';
     if (f) {
+      const d = new Date(), mac = await this.mac();
+      d.setDate(d.getDate() - 1);
+      const recent = key(d);
       let on = true;
-      for (const l of text.split('\n')) {
+      for (const raw of text.split('\n')) {
+        const [, l, code] = raw.match(/^([^]*?)(?: %%(\w+)%%)?\s*$/);
         if (l.startsWith('## ')) { on = named(l.slice(3)) === STUDY; continue; }
         const m = on && l.match(LINE);
         if (!m) continue;
@@ -1576,7 +1688,7 @@ module.exports = class Dashboard extends Plugin {
           spans.set(k, [...had, span]);
         }
         days.set(k, (days.get(k) || 0) + min);
-        lines.push({ k, min, span, cards: +(l.match(/ · (\d+) cards?\b/)?.[1] || 0), names: l.split(' · ').slice(1).flatMap((x) => x.trim().match(NAMED)?.[1].split(', ') ?? []) });
+        lines.push({ k, min, span, cards: +(l.match(/ · (\d+) cards?\b/)?.[1] || 0), names: topics(l.split(' · ').slice(1)), timer: / · (focus|stopwatch)\b/.test(l), signed: !!code && !!mac && k >= recent && code === await mac(l) });
       }
     }
     this.days = days;
@@ -1585,7 +1697,7 @@ module.exports = class Dashboard extends Plugin {
       this.data.unsent = true;
       this.save();
       window.clearTimeout(this.sharing);
-      this.sharing = window.setTimeout(() => this.share(), 5000);
+      this.sharing = window.setTimeout(() => this.sync(true), 5000);
     }
     this.text = text;
     this.views.forEach((v) => v.draw());
