@@ -1,8 +1,9 @@
-const { Plugin, MarkdownRenderChild, MarkdownView, Modal, Setting, Notice, Platform, TFile, FileView, Component } = require('obsidian');
+const { Plugin, MarkdownRenderChild, MarkdownView, Modal, Setting, Notice, Platform, TFile, FileView, Component, requestUrl } = require('obsidian');
 
 const DASHBOARD = 'dashboard.md';
 const LOG = 'dashboard/log.md';
 const CALENDAR = 'dashboard/calendar.md';
+const FRIENDS = 'dashboard/friends.json';
 const QUOTES = 'notes/quotes.md';
 const JOURNAL = 'notes/journal';
 const TASKS = 'kanbans/tasks.md';
@@ -23,6 +24,7 @@ const FOCUS = 30;
 const IDLE_GAP = 5 * 60000;
 const INPUT_WINDOW = 2 * 60000;
 const BEAT_EVERY = 15000;
+const SYNC_EVERY = 5 * 60000;
 const REMEMBER = 30 * 86400000;
 const GONE_FOR = 7 * 86400000;
 const CELL = 12;
@@ -32,7 +34,7 @@ const HUB = 'hub';
 const COLOURS = [0xa3be8c, 0xebcb8b, 0x81a1c1, 0xd08770, 0xb48ead, 0xbf616a, 0x8fbcbb, 0x5e81ac, 0x88c0d0];
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 const WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
-const NAMED = /^(?:\d+ cards?|notes|summaries|read|rnote|claude): (.+)$/;
+const NAMED = /^(?:\d+ cards?|notes|summaries|read|rnote|claude|focus): (.+)$/;
 const LINE = /^- (\d\d)-(\d\d)-(\d{4})(?: (\d\d?):(\d\d)(?:-(\d\d?):(\d\d))?)?(?: (?:(\d+)h)?(?:(\d+)m)?)?/;
 const inside = (path, dir) => (dir && path.startsWith(`${dir}/`) ? path.slice(dir.length + 1).split('/') : null);
 const idle = (fn, ms = 0) => window.setTimeout(() => (window.requestIdleCallback ? window.requestIdleCallback(fn, { timeout: 1000 }) : fn()), ms);
@@ -154,6 +156,49 @@ function minus(span, cuts) {
   return out;
 }
 
+const merge = (spans) => spans.sort((x, y) => x[0] - y[0]).reduce((out, [a, b]) => {
+  const last = out[out.length - 1];
+  if (last && a <= last[1]) last[1] = Math.max(last[1], b);
+  else out.push([a, b]);
+  return out;
+}, []);
+
+const whole = (times) => {
+  let sum = 0;
+  return [...times].map(([s, v]) => {
+    const was = Math.round(sum);
+    sum += v;
+    return [s, Math.round(sum) - was];
+  }).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
+};
+
+const split = (subjects, total) => {
+  const other = subjects.reduce((n, [, v]) => n - v, total);
+  return [...subjects, ['other', other]].filter(([, v]) => v > 0).map(([s, v]) => [s, dur(v)]);
+};
+
+const pair = (el, a, b) => {
+  const r = el.createDiv('dashboard-row');
+  r.createSpan({ text: a });
+  r.createSpan({ cls: 'dashboard-side', text: b });
+};
+
+function stats(el, k, total, rows) {
+  el.empty();
+  if (!k) return;
+  pair(el, label(k), dur(total));
+  const all = el.createDiv();
+  for (const [name, v] of rows) pair(all, name, v);
+}
+
+function tidy(text) {
+  const num = (v) => Math.min(1440, Math.max(0, Math.round(Number(v)) || 0));
+  try {
+    return Object.fromEntries(Object.entries(JSON.parse(text).days).filter(([k]) => /^\d{4}-\d\d-\d\d$/.test(k))
+      .map(([k, v]) => [k, { min: num(v.min), subjects: Object.fromEntries(Object.entries(v.subjects || {}).map(([s, m]) => [s, num(m)])) }]));
+  } catch { return null; }
+}
+
 function insert(text, name, line) {
   const lines = text.replace(/\s*$/, '').split('\n');
   const i = lines.findIndex((l) => l.startsWith('## ') && named(l.slice(3)) === name);
@@ -177,14 +222,15 @@ class Study extends MarkdownRenderChild {
     this.streakEl = bar.createDiv('study-streak');
     this.months = el.createDiv('study-months');
     this.graph = el.createDiv('study-graph');
-    this.info = el.createDiv('study-info');
+    this.info = el.createDiv('study-stats');
     const timer = el.createDiv('study-timer');
     this.clock = timer.createEl('b');
     this.mins = timer.createEl('input', { type: 'number', attr: { min: 1, max: 600 } });
     this.mins.value = String(p.data.focus);
-    this.unit = timer.createSpan({ cls: 'dashboard-side', text: 'min' });
+    this.unit = timer.createSpan('dashboard-side');
+    this.subject = timer.createEl('select', { cls: 'dropdown' });
     this.btn = timer.createEl('button');
-    const go = (e) => { stop(e); p.setMins(this.mins.value); this.mins.value = String(p.data.focus); p.focus(); };
+    const go = (e) => { stop(e); p.setMins(this.mins.value); this.mins.value = String(p.data.focus); p.focus(this.subject.value); this.subject.value = ''; };
     this.btn.addEventListener('click', go);
     this.mins.addEventListener('change', () => { p.setMins(this.mins.value); this.mins.value = String(p.data.focus); });
     this.mins.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(e); });
@@ -205,7 +251,8 @@ class Study extends MarkdownRenderChild {
     this.clock.setText(m ? clock(m.until ? Math.max(0, m.until - now) : now - m.start) : '');
     this.clock.toggle(!!m);
     this.mins.toggle(!m);
-    this.unit.toggle(!m);
+    this.unit.setText(m ? m.subject || '' : 'min');
+    this.subject.toggle(!m && this.subject.options.length > 1);
     this.btn.setText(m ? 'stop' : 'focus');
     this.btn.toggleClass('mod-cta', !m);
     this.streak();
@@ -213,15 +260,23 @@ class Study extends MarkdownRenderChild {
   }
 
   detail() {
-    const k = this.picked, p = this.plugin;
-    this.info.empty();
-    if (!k) return;
-    const v = (p.days.get(k) || 0) + (k === key(new Date()) ? p.live() : 0);
-    this.info.createSpan({ cls: 'dashboard-side', text: label(k) });
-    this.info.createSpan({ text: dur(v) });
+    const k = this.picked, p = this.plugin, v = (p.days.get(k) || 0) + (k === key(new Date()) ? p.live() : 0);
+    if (this.detailed === `${k} ${v}`) return;
+    this.detailed = `${k} ${v}`;
+    stats(this.info, k, v, k ? p.stats(k) : []);
+  }
+
+  fill() {
+    const had = this.subject.value, all = ['', ...this.plugin.subjects()];
+    if ([...this.subject.options].map((o) => o.value).join('/') === all.join('/') && this.subject.options.length) return;
+    this.subject.empty();
+    for (const s of all) this.subject.createEl('option', { value: s, text: s || 'subject' });
+    this.subject.value = all.includes(had) ? had : '';
   }
 
   draw() {
+    this.fill();
+    this.detailed = null;
     this.width = this.containerEl.clientWidth;
     heat(this.graph, this.months, this.width, (k) => this.plugin.days.get(k) || 0, this.picked, (k) => { this.picked = this.picked === k ? null : k; this.draw(); });
     this.shown = null;
@@ -691,6 +746,54 @@ class School extends MarkdownRenderChild {
   }
 }
 
+class Friends extends Tile {
+  setup() {
+    const p = this.plugin, el = this.containerEl;
+    this.head.setText('friends');
+    this.picked = {};
+    this.width = 0;
+    this.box = el.createEl('input', { type: 'text' });
+    this.box.addEventListener('click', (e) => e.stopPropagation());
+    this.box.addEventListener('keydown', async (e) => {
+      if (e.key === 'Escape') return this.box.blur();
+      if (e.key !== 'Enter' || !this.box.value.trim()) return;
+      e.preventDefault();
+      if (await p.join(this.box.value.trim())) this.box.value = '';
+    });
+    const ro = new ResizeObserver(() => { if (el.clientWidth !== this.width) this.draw(); });
+    ro.observe(el);
+    this.register(() => ro.disconnect());
+    p.sync(Date.now() - p.met > 60000);
+  }
+
+  draw() {
+    const p = this.plugin, all = p.data.invite ? Object.entries(p.friends) : [];
+    this.width = this.containerEl.clientWidth;
+    this.box.toggle(!p.data.invite || p.refused);
+    this.box.placeholder = p.refused ? 'invite stopped working, paste a new one' : 'paste an invite';
+    this.body.empty();
+    if (p.data.invite && !p.refused && !all.length) this.row('no friends yet');
+    for (const [name, days] of all) this.friend(name, days);
+  }
+
+  friend(name, days) {
+    const el = this.body.createDiv('study-friend'), today = key(new Date()), from = key(monday()), k = this.picked[name];
+    const sum = (since) => Object.entries(days).reduce((n, [d, v]) => n + (d >= since ? v.min : 0), 0);
+    const of = (d) => split(Object.entries(days[d]?.subjects || {}), days[d]?.min || 0);
+    const bar = el.createDiv('study-bar'), now = days[today]?.min || 0;
+    bar.createSpan({ cls: 'study-status', text: name });
+    const side = bar.createDiv('study-streak');
+    side.toggleClass('is-done', now >= GOAL);
+    side.createEl('b', { text: dur(now) });
+    side.createSpan({ text: ' today' });
+    const months = el.createDiv('study-months'), graph = el.createDiv('study-graph'), info = el.createDiv('study-stats');
+    heat(graph, months, this.width, (d) => days[d]?.min || 0, k, (d) => { this.picked[name] = k === d ? null : d; this.draw(); });
+    if (k) return stats(info, k, days[k]?.min || 0, of(k));
+    pair(info, `week ${dur(sum(from))}`, `total ${dur(sum(''))}`);
+    if (now) info.createDiv({ cls: 'dashboard-side study-today', text: of(today).map((x) => x.join(' ')).join(' · ') });
+  }
+}
+
 const run = (cmd, args, opts) => new Promise((done) => {
   const cp = require('electron').remote?.require('child_process') ?? require('child_process');
   const p = cp.spawn(cmd, args, { detached: true, stdio: 'ignore', ...opts });
@@ -845,6 +948,10 @@ module.exports = class Dashboard extends Plugin {
     this.chats = new Set();
     this.touched = 0;
     this.beatAt = 0;
+    this.synced = 0;
+    this.met = 0;
+    this.refused = false;
+    this.friends = await this.app.vault.adapter.read(FRIENDS).then((t) => JSON.parse(t)).catch(() => ({}));
     this.addCommand({ id: 'open-dashboard', name: 'open dashboard', callback: () => this.goDashboard() });
     this.addCommand({ id: 'import-notes', name: 'import notes', callback: async () => {
       await this.app.plugins.enablePlugin('obsidian-importer');
@@ -862,7 +969,7 @@ module.exports = class Dashboard extends Plugin {
       this.markSoon();
       ctx.addChild(make(el));
     });
-    for (const [type, T] of Object.entries({ quotes: Quote, tasks: Todo, calendar: Dates, school: School, journal: Journal, claude: Claude })) block(type, (el) => new T(this, el));
+    for (const [type, T] of Object.entries({ quotes: Quote, tasks: Todo, calendar: Dates, school: School, friends: Friends, journal: Journal, claude: Claude })) block(type, (el) => new T(this, el));
     this.registerView(RNOTE, (leaf) => new InkView(leaf));
     this.registerExtensions([RNOTE], RNOTE);
     try {
@@ -870,7 +977,7 @@ module.exports = class Dashboard extends Plugin {
       this.register(() => this.app.embedRegistry.unregisterExtension(RNOTE));
     } catch {}
     this.registerInterval(window.setInterval(() => { this.ticks(); this.finish(); }, 1000));
-    this.registerInterval(window.setInterval(() => this.idle(), 30000));
+    this.registerInterval(window.setInterval(() => { this.idle(); this.sync(); }, 30000));
     for (const type of ['keydown', 'pointerdown', 'mousemove', 'wheel', 'touchstart', 'scroll']) {
       this.registerDomEvent(document, type, () => this.input(), { capture: true, passive: true });
     }
@@ -896,6 +1003,7 @@ module.exports = class Dashboard extends Plugin {
       this.hubs();
       this.ready = true;
       await this.idle();
+      this.sync(true);
       idle(() => this.warm(), 500);
     });
   }
@@ -938,6 +1046,7 @@ module.exports = class Dashboard extends Plugin {
     window.cancelAnimationFrame(this.marking);
     window.clearTimeout(this.redraw);
     window.clearTimeout(this.saving);
+    window.clearTimeout(this.sharing);
     this.saveData(this.data);
     this.app.workspace.iterateAllLeaves((l) => l.view?.containerEl?.removeClass('dashboard-page'));
     this.packs.forEach((stop) => stop());
@@ -1007,18 +1116,102 @@ module.exports = class Dashboard extends Plugin {
     return (f?.children || []).filter((c) => c.children && c.path !== MISTAKES).map((c) => c.name).sort();
   }
 
-  week() {
-    const from = key(monday()), subjects = this.subjects(), owner = new Map(), out = new Map();
+  owners() {
+    const subjects = this.subjects(), owner = new Map();
     for (const f of this.app.vault.getFiles()) {
       const p = inside(f.path, MISTAKES) || inside(f.path, SCHOOL);
       if (p?.length > 1 && (md(f) || f.extension === RNOTE)) owner.set(f.basename, p[0]);
     }
-    for (const l of this.lines) {
-      if (l.k < from) continue;
-      const got = [...new Set(l.names.map((n) => owner.get(n) ?? owner.get(n.replace(/^\S+ /, '')) ?? about(n, subjects)).filter(Boolean))];
+    return (n) => owner.get(n) ?? owner.get(n.replace(/^\S+ /, '')) ?? about(n, subjects);
+  }
+
+  times(lines, of = this.owners()) {
+    const out = new Map();
+    for (const l of lines) {
+      const got = [...new Set(l.names.map(of).filter(Boolean))];
       for (const s of got) out.set(s, (out.get(s) || 0) + l.min / got.length);
     }
     return out;
+  }
+
+  week() {
+    const from = key(monday());
+    return this.times(this.lines.filter((l) => l.k >= from));
+  }
+
+  stats(k) {
+    const lines = this.lines.filter((l) => l.k === k), now = k === key(new Date()) ? this.live() : 0;
+    const timed = merge(lines.filter((l) => l.span).map((l) => [...l.span])).map(([a, b]) => b - a);
+    const lengths = [...timed, ...lines.filter((l) => !l.span).map((l) => l.min)];
+    const cards = lines.reduce((n, l) => n + l.cards, 0);
+    return [
+      ...split(whole(this.times(lines)), this.days.get(k) || 0),
+      now && ['now', dur(now)],
+      lengths.length && ['sessions', String(lengths.length)],
+      lengths.length > 1 && ['longest', dur(Math.max(...lengths))],
+      cards && ['cards', String(cards)],
+    ].filter(Boolean);
+  }
+
+  server(invite = this.data.invite) {
+    try {
+      const u = new URL(invite);
+      return u.protocol === 'https:' && u.username && u.password ? u : null;
+    } catch { return null; }
+  }
+
+  async call(u, method, path = '', body = undefined) {
+    const headers = { Authorization: `Basic ${btoa(`${u.username}:${u.password}`)}`, 'Cache-Control': 'no-cache', ...(method === 'PROPFIND' && { Depth: '1' }) };
+    try {
+      return await requestUrl({ url: `${u.origin}/${path}`, method, headers, body, throw: false });
+    } catch { return null; }
+  }
+
+  async join(invite) {
+    const u = this.server(invite);
+    if (!u) return void new Notice('that isn\'t an invite');
+    const r = await this.call(u, 'PROPFIND');
+    if (r?.status !== 207) return void new Notice(r?.status === 401 ? 'that invite doesn\'t work' : 'can\'t reach the server');
+    Object.assign(this.data, { invite, unsent: true });
+    await this.saveData(this.data);
+    await this.sync(true);
+    return true;
+  }
+
+  async sync(now) {
+    if (!this.server() || (!now && Date.now() - this.synced < SYNC_EVERY)) return;
+    this.synced = Date.now();
+    await this.share();
+    if (document.visibilityState === 'visible' && [...this.tiles].some((t) => t instanceof Friends)) await this.meet();
+  }
+
+  async share() {
+    const u = this.server();
+    if (!u || !this.ready || !this.data.unsent) return;
+    this.data.unsent = false;
+    const of = this.owners(), by = new Map(), days = {};
+    for (const l of this.lines) by.set(l.k, [...(by.get(l.k) || []), l]);
+    for (const [k, lines] of by) days[k] = { min: this.days.get(k), subjects: Object.fromEntries(whole(this.times(lines, of))) };
+    const r = await this.call(u, 'PUT', `${u.username}.json`, JSON.stringify({ days }));
+    if (!r || r.status >= 300) this.data.unsent = true;
+    this.save();
+  }
+
+  async meet() {
+    const u = this.server(), r = await this.call(u, 'PROPFIND');
+    this.met = Date.now();
+    if (r) this.refused = r.status === 401;
+    if (r?.status === 207) {
+      const names = [...new DOMParser().parseFromString(r.text, 'text/xml').getElementsByTagNameNS('DAV:', 'href')]
+        .map((h) => h.textContent.match(/^\/([a-z0-9]+)\.json$/)?.[1]).filter((n) => n && n !== u.username).sort();
+      const got = await Promise.all(names.map((n) => this.call(u, 'GET', `${n}.json`)));
+      const all = Object.fromEntries(names.map((n, i) => [n, (got[i]?.status === 200 && tidy(got[i].text)) || this.friends[n]]).filter(([, v]) => v));
+      if (JSON.stringify(all) !== JSON.stringify(this.friends)) {
+        this.friends = all;
+        await this.app.vault.adapter.write(FRIENDS, JSON.stringify(all));
+      }
+    }
+    this.tiles.forEach((t) => { if (t instanceof Friends) t.draw(); });
   }
 
   async words() {
@@ -1268,20 +1461,20 @@ module.exports = class Dashboard extends Plugin {
     this.save();
   }
 
-  async focus() {
+  async focus(subject) {
     if (this.busy) return;
     this.busy = true;
     try {
       const s = this.data.sessions[STUDY], now = Date.now();
       if (!s) {
         if (this.data.study) await this.flush();
-        this.data.sessions[STUDY] = { start: now, work: empty(), until: now + this.data.focus * 60000 };
+        this.data.sessions[STUDY] = { start: now, work: empty(), until: now + this.data.focus * 60000, subject };
       } else {
         delete this.data.sessions[STUDY];
         const end = s.until ? Math.min(now, s.until) : now;
         const pieces = minus([s.start, end], this.data.done).filter(([a, b]) => minutes(b - a) >= 1);
         pieces.forEach((x) => this.remember(x));
-        if (pieces.length) await this.append(pieces.map(([a, b]) => entry(a, b, [s.until ? 'focus' : 'stopwatch', ...list(s.work)])));
+        if (pieces.length) await this.append(pieces.map(([a, b]) => entry(a, b, [s.subject ? `focus: ${s.subject}` : s.until ? 'focus' : 'stopwatch', ...list(s.work)])));
       }
       await this.saveData(this.data);
     } finally {
@@ -1354,6 +1547,7 @@ module.exports = class Dashboard extends Plugin {
       this.scanning = null;
       this.decks();
       this.tiles.forEach((t) => t.draw());
+      this.views.forEach((v) => v.fill());
     }, 1000);
   }
 
@@ -1366,23 +1560,34 @@ module.exports = class Dashboard extends Plugin {
   }
 
   async refresh() {
-    const days = new Map(), lines = [], f = this.file(LOG);
+    const days = new Map(), lines = [], spans = new Map(), f = this.file(LOG), text = f ? await this.app.vault.read(f) : '';
     if (f) {
       let on = true;
-      for (const l of (await this.app.vault.read(f)).split('\n')) {
+      for (const l of text.split('\n')) {
         if (l.startsWith('## ')) { on = named(l.slice(3)) === STUDY; continue; }
         const m = on && l.match(LINE);
         if (!m) continue;
-        let min = 0;
-        if (m[8] || m[9]) min = (+m[8] || 0) * 60 + (+m[9] || 0);
-        else if (m[6]) min = (m[6] * 60 + +m[7] - m[4] * 60 - m[5] + 1440) % 1440;
-        const k = `${m[3]}-${m[2]}-${m[1]}`;
+        const k = `${m[3]}-${m[2]}-${m[1]}`, a = m[4] * 60 + +m[5], long = m[6] ? (m[6] * 60 + +m[7] - a + 1440) % 1440 : 0;
+        const span = m[6] ? [a, a + long] : null;
+        let min = m[8] || m[9] ? (+m[8] || 0) * 60 + (+m[9] || 0) : long;
+        if (span) {
+          const had = spans.get(k) || [];
+          min = Math.max(0, minus(span, had).reduce((n, [x, y]) => n + y - x, min - long));
+          spans.set(k, [...had, span]);
+        }
         days.set(k, (days.get(k) || 0) + min);
-        lines.push({ k, min, names: l.split(' · ').slice(1).flatMap((x) => x.trim().match(NAMED)?.[1].split(', ') ?? []) });
+        lines.push({ k, min, span, cards: +(l.match(/ · (\d+) cards?\b/)?.[1] || 0), names: l.split(' · ').slice(1).flatMap((x) => x.trim().match(NAMED)?.[1].split(', ') ?? []) });
       }
     }
     this.days = days;
     this.lines = lines;
+    if (this.data.invite && this.text !== undefined && this.text !== text) {
+      this.data.unsent = true;
+      this.save();
+      window.clearTimeout(this.sharing);
+      this.sharing = window.setTimeout(() => this.share(), 5000);
+    }
+    this.text = text;
     this.views.forEach((v) => v.draw());
   }
 

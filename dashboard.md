@@ -10,6 +10,9 @@
 ```school
 ```
 
+```friends
+```
+
 ```journal
 ```
 

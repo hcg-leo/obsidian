@@ -39,9 +39,15 @@
 .study-graph .is-picked { outline: 1px solid var(--text-normal); outline-offset: -1px; }
 .study-info { display: flex; justify-content: space-between; gap: 1em; margin-top: 0.5em; }
 .study-info:empty { display: none; }
+.study-stats { margin-top: 0.5em; }
+.study-stats:empty { display: none; }
+.study-stats > div + div { margin-top: 0.5em; }
+.study-friend + .study-friend { margin-top: 1.5em; }
+.study-today { white-space: normal; }
 .study-timer { display: flex; align-items: center; gap: 0.5em; margin-top: 0.75em; }
 .study-timer b { color: var(--text-accent); }
 .study-timer input { width: 4em; cursor: text; }
+.study-timer select { flex: 1; min-width: 0; }
 .study-timer button { margin-left: auto; }
 
 .dashboard-subject-page table { width: 100%; border-collapse: collapse; }

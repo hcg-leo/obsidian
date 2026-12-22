@@ -114,7 +114,8 @@ and open the folder as a vault in obsidian
 ![the dashboard in a fresh clone, with example notes](dashboard.png)
 
 - dashboard homepage (ctrl+\`) with tasks, calendar, quotes and a claude box
-- study graph and streak that tracks itself, with a focus timer
+- study graph and streak that tracks itself, with a focus timer and stats for each day
+- friends' study graphs, with an invite from [my server](https://forgejo.hcg-leo.duckdns.org/hcg-leo/fedora-server)
 - test averages as gcse grades, and what to revise next
 - rnote drawings inside notes
 - claude commands: `/summarise`, `/quiz`, `/mark`, `/transcribe`
