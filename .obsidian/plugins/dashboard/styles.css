@@ -13,7 +13,7 @@
 .is-bad { color: var(--color-red); }
 .is-ok { color: var(--color-yellow); }
 .is-good { color: var(--color-green); }
-.is-best { color: var(--color-purple); }
+.is-low { color: var(--color-orange); }
 
 .dashboard-page .inline-title { display: none; }
 .dashboard-page .markdown-preview-sizer { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); column-gap: 1em; align-items: start; }
@@ -42,11 +42,14 @@
 .study-stats { margin-top: 0.5em; }
 .study-stats:empty { display: none; }
 .study-stats > div + div { margin-top: 0.5em; }
-.study-friend { margin-top: 1.5em; }
-.dashboard-row + .study-today { margin-top: 0.5em; }
-.study-time { min-width: 7ch; text-align: right; }
-.dashboard-row.is-me, .dashboard-row.is-me .dashboard-side { color: var(--text-accent); }
-.study-today { white-space: normal; }
+.study-group + .study-group { padding-top: 0.5em; border-top: 1px solid var(--background-modifier-border); }
+.study-row { display: grid; grid-template-columns: 1fr 20% 24% 26%; gap: 0; }
+.study-row > span + span { text-align: right; }
+.study-first { color: var(--text-accent); }
+.study-head { color: var(--text-muted); }
+.study-head .dashboard-side { color: var(--text-normal); }
+.study-friend { margin: 0.5em 0 1em; padding: 0.75em 0; border: solid var(--background-modifier-border); border-width: 1px 0; }
+.study-won { margin-top: 0.75em; white-space: normal; }
 .study-timer { display: flex; align-items: center; gap: 0.5em; margin-top: 0.75em; }
 .study-timer b { color: var(--text-accent); }
 .study-timer input { width: 4em; cursor: text; }

@@ -158,13 +158,6 @@ function minus(span, cuts) {
   return out;
 }
 
-const merge = (spans) => spans.sort((x, y) => x[0] - y[0]).reduce((out, [a, b]) => {
-  const last = out[out.length - 1];
-  if (last && a <= last[1]) last[1] = Math.max(last[1], b);
-  else out.push([a, b]);
-  return out;
-}, []);
-
 const whole = (times) => {
   let sum = 0;
   return [...times].map(([s, v]) => {
@@ -185,7 +178,7 @@ const streak = (get) => {
 };
 
 const topics = (parts) => parts.flatMap((x) => x.trim().match(NAMED)?.[1].split(', ') ?? []);
-const how = (v) => [['notes', v.notes], ['timer', v.timer], ['by hand', v.hand]].filter(([, n]) => n > 0).map(([s, n]) => [s, dur(n)]);
+const how = (v) => [['in notes', v.notes], ['on the timer', v.timer], ['typed in, not counted', v.hand], ['before joining, not counted', v.old], ['waiting to count', v.late]].filter(([, n]) => n > 0).map(([s, n]) => [s, dur(n)]);
 const sums = (lines) => lines.reduce((v, l) => {
   v[l.signed ? (l.timer ? 'timer' : 'notes') : 'hand'] += l.min;
   return v;
@@ -193,7 +186,7 @@ const sums = (lines) => lines.reduce((v, l) => {
 
 const split = (subjects, total) => {
   const other = subjects.reduce((n, [, v]) => n - v, total);
-  return [...subjects, ['other', other]].filter(([, v]) => v > 0).map(([s, v]) => [s, dur(v)]);
+  return [...subjects, ['no subject', other]].filter(([, v]) => v > 0).map(([s, v]) => [s, dur(v)]);
 };
 
 const pair = (el, a, b) => {
@@ -203,12 +196,11 @@ const pair = (el, a, b) => {
   return r;
 };
 
-function stats(el, k, total, groups) {
+function stats(el, title, total, groups) {
   el.empty();
-  if (!k) return;
-  pair(el, label(k), dur(total));
+  if (title) pair(el, title, dur(total)).addClass('study-head');
   for (const rows of groups.filter((g) => g.length)) {
-    const all = el.createDiv();
+    const all = el.createDiv('study-group');
     for (const [name, v] of rows) pair(all, name, v);
   }
 }
@@ -290,7 +282,7 @@ class Study extends MarkdownRenderChild {
     const k = this.picked, p = this.plugin, v = (p.days.get(k) || 0) + (k === key(new Date()) ? p.live() : 0);
     if (this.detailed === `${k} ${v}`) return;
     this.detailed = `${k} ${v}`;
-    stats(this.info, k, v, k ? p.stats(k) : []);
+    stats(this.info, k && label(k), v, k ? p.stats(k) : []);
   }
 
   fill() {
@@ -650,7 +642,7 @@ const latest = (tests) => {
 };
 const GRADES = [[9, 80], [8, 70], [7, 60], [6, 50], [5, 40], [4, 30], [3, 22], [2, 14], [1, 6]];
 const grade = (pct) => (GRADES.find(([, min]) => pct >= min) || [0])[0];
-const shade = (pct) => (pct >= 85 ? 'is-best' : pct >= 80 ? 'is-good' : pct >= 75 ? 'is-ok' : 'is-bad');
+const shade = (pct) => ({ 9: 'is-good', 8: 'is-ok', 7: 'is-low' })[grade(pct)] || 'is-bad';
 
 class AddTest extends Modal {
   constructor(plugin) { super(plugin.app); this.plugin = plugin; }
@@ -770,7 +762,8 @@ class Friends extends Tile {
   setup() {
     const p = this.plugin, el = this.containerEl;
     this.head.setText('friends');
-    this.picked = {};
+    this.picked = null;
+    this.open = null;
     this.width = 0;
     this.box = el.createEl('input', { type: 'text' });
     this.box.addEventListener('click', (e) => e.stopPropagation());
@@ -792,13 +785,15 @@ class Friends extends Tile {
     this.box.toggle(!p.data.invite || p.refused);
     this.box.placeholder = p.refused ? 'invite stopped working, paste a new one' : 'paste an invite';
     this.body.empty();
+    this.head.empty();
+    this.head.toggleClass('study-row', !!others.length);
+    for (const text of others.length ? ['friends', 'streak', 'today', 'week'] : ['friends']) this.head.createSpan({ text });
     if (me && !p.refused && !others.length) this.row('no friends yet');
-    if (others.length) this.board(all, me);
-    for (const [name, f] of others) this.friend(name, f.days);
+    if (others.length) this.board(all);
   }
 
-  board(all, me) {
-    const weeks = new Map(), now = key(monday()), last = new Date(monday().setDate(monday().getDate() - 7)), wins = {};
+  board(all) {
+    const weeks = new Map(), now = key(monday()), wins = {};
     for (const [name, f] of all) {
       for (const [k, v] of Object.entries(f.days)) {
         if (!v.count) continue;
@@ -811,40 +806,33 @@ class Friends extends Tile {
       return [Object.keys(sum).filter((n) => sum[n] === top), top];
     };
     for (const w of weeks.keys()) if (w < now) for (const n of won(w)[0]) wins[n] = (wins[n] || 0) + 1;
-    const left = 7 - ((new Date().getDay() + 6) % 7), el = this.body.createDiv('study-board'), week = weeks.get(now) || {};
-    pair(el, 'this week', left === 1 ? 'last day' : `${left} days left`);
-    all.map(([name, f]) => [name, week[name] || 0, streak((k) => (f.days[k] ? f.days[k].min - f.days[k].hand : 0))])
+    const week = weeks.get(now) || {}, today = key(new Date());
+    all.map(([name, f]) => [name, week[name] || 0, f.days])
       .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
       .forEach(([name, min, days], i) => {
-        const r = pair(el, `${i + 1} ${name}`, days ? `${days} day streak` : '');
-        r.createSpan({ cls: 'study-time', text: dur(min) });
-        r.toggleClass('is-me', name === me);
+        const open = this.open === name, run = streak((d) => (days[d] ? days[d].min - days[d].hand : 0)), now = days[today]?.count;
+        const r = this.row(name, run ? `${run}d` : '-', () => { this.open = open ? null : name; this.picked = null; this.draw(); });
+        r.addClass('study-row');
+        r.createSpan({ cls: 'dashboard-side', text: now ? dur(now) : '-' });
+        r.createSpan({ cls: min ? (i ? '' : 'study-first') : 'dashboard-side', text: min ? dur(min) : '-' });
+        if (open) this.friend(days, wins[name] || 0);
       });
-    const [names, top] = won(key(last));
-    const list = Object.entries(wins).sort((a, b) => b[1] - a[1]).map((x) => x.join(' ')).join(' · ');
-    for (const line of [top && `last week ${names.join(' and ')} ${dur(top)}`, list && `weeks won ${list}`]) if (line) el.createDiv({ cls: 'dashboard-side study-today', text: line });
+    const [names, top] = won(key(monday(monday() - 86400000)));
+    if (top) this.body.createDiv({ cls: 'dashboard-side study-won', text: `${names.join(' and ')} won last week with ${dur(top)}` });
   }
 
-  friend(name, days) {
-    const el = this.body.createDiv('study-friend'), today = key(new Date()), from = key(monday()), k = this.picked[name];
-    const sum = (since) => Object.entries(days).reduce((n, [d, v]) => n + (d >= since ? v.min : 0), 0);
-    const of = (d) => split(Object.entries(days[d]?.subjects || {}).sort((a, b) => b[1] - a[1]), days[d]?.min || 0), text = (rows) => rows.map((x) => x.join(' ')).join(' · ');
-    const bar = el.createDiv('study-bar'), now = days[today]?.min || 0;
-    bar.createSpan({ cls: 'study-status', text: name });
-    const side = bar.createDiv('study-streak');
-    side.toggleClass('is-done', now >= GOAL);
-    side.createEl('b', { text: dur(now) });
-    side.createSpan({ text: ' today' });
+  friend(days, wins) {
+    const el = this.body.createDiv('study-friend'), k = this.picked, from = key(monday()), sum = (n, all) => all.reduce((a, v) => a + (v[n] || 0), 0);
     const months = el.createDiv('study-months'), graph = el.createDiv('study-graph'), info = el.createDiv('study-stats');
-    heat(graph, months, this.width, (d) => days[d]?.min || 0, k, (d) => { this.picked[name] = k === d ? null : d; this.draw(); });
-    if (k) {
-      const v = days[k] || {}, late = (v.notes || 0) + (v.timer || 0) - (v.count || 0);
-      return stats(info, k, v.min || 0, [of(k), how(v), late > 0 ? [['not counted yet', dur(late)]] : []]);
-    }
-    pair(info, `week ${dur(sum(from))}`, `total ${dur(sum(''))}`);
-    const week = Object.entries(days).filter(([d]) => d >= from).map(([, v]) => v), all = {};
-    for (const n of ['notes', 'timer', 'hand']) all[n] = week.reduce((a, v) => a + v[n], 0);
-    for (const line of [text(how(all)), now && `today ${text(of(today))}`]) if (line) info.createDiv({ cls: 'dashboard-side study-today', text: line });
+    heat(graph, months, this.width, (d) => days[d]?.min || 0, k, (d) => { this.picked = k === d ? null : d; this.draw(); });
+    const some = Object.entries(days).filter(([d]) => (k ? d === k : d >= from)).map(([, v]) => v), subjects = {};
+    for (const v of some) for (const [s, n] of Object.entries(v.subjects)) subjects[s] = (subjects[s] || 0) + n;
+    const [total, notes, timer, hand, count] = ['min', 'notes', 'timer', 'hand', 'count'].map((n) => sum(n, some));
+    stats(info, k && label(k), total, [
+      split(Object.entries(subjects).sort((a, b) => b[1] - a[1]), total),
+      how({ notes, timer, hand, old: total - notes - timer - hand, late: notes + timer - count }),
+      [['weeks won', String(wins)], ['all time', dur(sum('min', Object.values(days)))]],
+    ]);
   }
 }
 
@@ -1197,17 +1185,13 @@ module.exports = class Dashboard extends Plugin {
 
   stats(k) {
     const lines = this.lines.filter((l) => l.k === k), now = k === key(new Date()) ? this.live() : 0;
-    const timed = merge(lines.filter((l) => l.span).map((l) => [...l.span])).map(([a, b]) => b - a);
-    const lengths = [...timed, ...lines.filter((l) => !l.span).map((l) => l.min)];
     const cards = lines.reduce((n, l) => n + l.cards, 0);
     return [
       split(whole(this.times(lines)), this.days.get(k) || 0),
       how(this.friends[this.server()?.username]?.days[k] || {}),
       [
-        now && ['now', dur(now)],
-        lengths.length && ['sessions', String(lengths.length)],
-        lengths.length > 1 && ['longest', dur(Math.max(...lengths))],
-        cards && ['cards', String(cards)],
+        now && ['studying now', dur(now)],
+        cards && ['cards reviewed', String(cards)],
       ].filter(Boolean),
     ];
   }
@@ -1688,7 +1672,7 @@ module.exports = class Dashboard extends Plugin {
           spans.set(k, [...had, span]);
         }
         days.set(k, (days.get(k) || 0) + min);
-        lines.push({ k, min, span, cards: +(l.match(/ · (\d+) cards?\b/)?.[1] || 0), names: topics(l.split(' · ').slice(1)), timer: / · (focus|stopwatch)\b/.test(l), signed: !!code && !!mac && k >= recent && code === await mac(l) });
+        lines.push({ k, min, cards: +(l.match(/ · (\d+) cards?\b/)?.[1] || 0), names: topics(l.split(' · ').slice(1)), timer: / · (focus|stopwatch)\b/.test(l), signed: !!code && !!mac && k >= recent && code === await mac(l) });
       }
     }
     this.days = days;
