@@ -1169,8 +1169,8 @@ module.exports = class Dashboard extends Plugin {
 
   server(invite = this.data.invite) {
     try {
-      const u = new URL(invite);
-      return u.protocol === 'https:' && u.username && u.password ? u : null;
+      const { protocol, origin, username, password, searchParams } = new URL(invite), [name, pass] = username ? [username, password] : atob(searchParams.get('key')).split(':');
+      return protocol === 'https:' && name && pass ? { origin, username: name, password: pass } : null;
     } catch { return null; }
   }
 
@@ -1190,7 +1190,7 @@ module.exports = class Dashboard extends Plugin {
   }
 
   async call(u, method, path = '', body = undefined) {
-    const headers = { Authorization: `Basic ${btoa(`${u.username}:${u.password}`)}`, 'Cache-Control': 'no-cache' };
+    const headers = { Authorization: `Basic ${btoa(`${u.username}:${u.password}`)}`, 'Cache-Control': 'no-cache', Accept: 'application/json' };
     try {
       return await requestUrl({ url: `${u.origin}/${path}`, method, headers, body, throw: false });
     } catch { return null; }
