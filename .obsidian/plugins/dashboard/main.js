@@ -34,6 +34,7 @@ const SOON = 3;
 const NEXT_WITHIN = 14;
 const REST = 3;
 const HUB = 'hub';
+const TILES = ['quotes', 'tasks', 'calendar', 'school', 'friends', 'journal', 'claude'];
 const COLOURS = [0xa3be8c, 0xebcb8b, 0x81a1c1, 0xd08770, 0xb48ead, 0xbf616a, 0x8fbcbb, 0x5e81ac, 0x88c0d0];
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 const WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
@@ -689,6 +690,24 @@ class Subjects extends Tile {
   }
 }
 
+class Choose extends Modal {
+  constructor(plugin) { super(plugin.app); this.plugin = plugin; }
+
+  onOpen() {
+    const p = this.plugin;
+    this.titleEl.setText('tiles');
+    for (const name of TILES) {
+      new Setting(this.contentEl).setName(name).addToggle((t) => t.setValue(!p.data.hidden.includes(name)).onChange((on) => {
+        p.data.hidden = TILES.filter((x) => (x === name ? !on : p.data.hidden.includes(x)));
+        p.save();
+        p.hide();
+      }));
+    }
+  }
+
+  onClose() { this.contentEl.empty(); }
+}
+
 class School extends MarkdownRenderChild {
   constructor(plugin, el) { super(el); this.plugin = plugin; }
 
@@ -776,6 +795,27 @@ const run = (cmd, args, opts) => new Promise((done) => {
   p.once('error', () => done(false));
   p.once('spawn', () => { p.unref(); done(true); });
 });
+
+async function pull(cwd) {
+  const env = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
+  const git = (...args) => new Promise((done, fail) => require('child_process').execFile('git', args, { cwd, env, windowsHide: true },
+    (e, out, err) => (e ? fail(new Error(err.trim() || e.message)) : done(out.trim()))));
+  const upstream = await git('rev-parse', '--symbolic-full-name', '@{u}'), old = await git('rev-parse', upstream);
+  await git('fetch');
+  if (await git('rev-list', '--count', `HEAD..${upstream}`) === '0') return false;
+  const from = await git('merge-base', '--fork-point', upstream, 'HEAD').catch(() => old);
+  await git('rebase', '--autostash', '--onto', upstream, from).catch(async (e) => {
+    await git('rebase', '--abort').catch(() => {});
+    throw e;
+  });
+  const clash = (await git('diff', '--name-only', '--diff-filter=U')).split('\n').filter(Boolean);
+  if (clash.length) {
+    await git('checkout', 'stash@{0}', '--', ...clash);
+    await git('reset', '-q');
+    await git('stash', 'drop');
+  }
+  return true;
+}
 
 const tone = (c, bg) => {
   if (Math.abs(c.r - bg.r) + Math.abs(c.g - bg.g) + Math.abs(c.b - bg.b) < 0.3) return 'var(--background-primary)';
@@ -912,7 +952,7 @@ function pack(sizer, renderer) {
 
 module.exports = class Dashboard extends Plugin {
   async onload() {
-    this.data = Object.assign({ session: null, study: null, pending: {}, gone: [], done: [], focus: FOCUS }, await this.loadData());
+    this.data = Object.assign({ session: null, study: null, pending: {}, gone: [], done: [], hidden: [], focus: FOCUS }, await this.loadData());
     this.data.gone = this.data.gone.filter((g) => Date.now() - g.at < GONE_FOR);
     this.days = new Map();
     this.lines = [];
@@ -932,6 +972,9 @@ module.exports = class Dashboard extends Plugin {
       await this.app.plugins.enablePlugin('obsidian-importer');
       this.app.commands.executeCommandById('obsidian-importer:open-modal');
     } });
+    this.addCommand({ id: 'choose-tiles', name: 'choose tiles', callback: () => new Choose(this).open() });
+    this.addCommand({ id: 'update-vault', name: 'update vault', callback: () => this.update() });
+    this.hide();
     const block = (type, make) => this.registerMarkdownCodeBlockProcessor(type, (_, el, ctx) => {
       if (ctx.sourcePath !== DASHBOARD) return ctx.addChild(make(el));
       if (ctx.containerEl?.closest('.cm-editor')) return;
@@ -1043,8 +1086,29 @@ module.exports = class Dashboard extends Plugin {
     window.clearTimeout(this.sharing);
     this.hush();
     this.saveData(this.data);
+    for (const t of TILES) document.body.removeClass(`dashboard-no-${t}`);
     this.app.workspace.iterateAllLeaves((l) => l.view?.containerEl?.removeClass('dashboard-page'));
     this.packs.forEach((stop) => stop());
+  }
+
+  hide() {
+    for (const t of TILES) document.body.toggleClass(`dashboard-no-${t}`, this.data.hidden.includes(t));
+  }
+
+  async update() {
+    if (!Platform.isDesktopApp) return new Notice('updates on desktop only');
+    if (this.updating) return;
+    this.updating = true;
+    new Notice('checking for updates');
+    try {
+      if (!await pull(this.app.vault.adapter.getBasePath())) return new Notice('already up to date');
+      await this.saveData(this.data);
+      this.app.commands.executeCommandById('app:reload');
+    } catch (e) {
+      new Notice(`couldn't update\n${e.message}`, 0);
+    } finally {
+      this.updating = false;
+    }
   }
 
   mark() {

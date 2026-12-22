@@ -22,6 +22,13 @@
 .dashboard-page .markdown-preview-sizer > div:has(> .dashboard-school, > .dashboard-tile) { grid-column: auto; margin-bottom: 1em; padding: 1em; border: 1px solid var(--background-modifier-border); }
 .dashboard-page .markdown-preview-sizer > div:has(> .dashboard-quote) { grid-column: 1 / -1; }
 .dashboard-school > div + div { margin-top: 1.5em; }
+.dashboard-no-quotes .dashboard-page .markdown-preview-sizer > div:has(> .block-language-quotes),
+.dashboard-no-tasks .dashboard-page .markdown-preview-sizer > div:has(> .block-language-tasks),
+.dashboard-no-calendar .dashboard-page .markdown-preview-sizer > div:has(> .block-language-calendar),
+.dashboard-no-school .dashboard-page .markdown-preview-sizer > div:has(> .block-language-school),
+.dashboard-no-friends .dashboard-page .markdown-preview-sizer > div:has(> .block-language-friends),
+.dashboard-no-journal .dashboard-page .markdown-preview-sizer > div:has(> .block-language-journal),
+.dashboard-no-claude .dashboard-page .markdown-preview-sizer > div:has(> .block-language-claude) { display: none; }
 
 .study-streak { overflow: hidden; text-overflow: ellipsis; }
 .study-months { display: grid; grid-auto-columns: 10px; gap: 2px; margin-bottom: 4px; color: var(--text-faint); }
