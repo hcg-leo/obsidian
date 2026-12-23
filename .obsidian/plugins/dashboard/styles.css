@@ -69,5 +69,7 @@ input[list="dashboard-test-topics"]::-webkit-calendar-picker-indicator { display
 
 .rnote-ink svg { display: block; width: 100%; height: auto; overflow: visible; }
 .rnote-ink path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.rnote-ink foreignObject { overflow: visible; }
+.rnote-text { width: max-content; font-family: var(--font-text); line-height: normal; white-space: pre-wrap; }
 .internal-embed.rnote-ink { display: block; }
 body:not(.is-mobile) .rnote-ink { cursor: pointer; }

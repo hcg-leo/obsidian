@@ -859,10 +859,15 @@ async function pull(cwd) {
   return true;
 }
 
+const rgb = (c) => `rgb(${[c.r, c.g, c.b].map((v) => Math.round(v * 255)).join(' ')})`;
+const grey = (c) => Math.max(c.r, c.g, c.b) - Math.min(c.r, c.g, c.b) < 0.15;
 const tone = (c, bg) => {
-  if (Math.abs(c.r - bg.r) + Math.abs(c.g - bg.g) + Math.abs(c.b - bg.b) < 0.3) return 'var(--background-primary)';
-  if (Math.max(c.r, c.g, c.b) - Math.min(c.r, c.g, c.b) < 0.15) return 'var(--text-normal)';
-  return `rgb(${[c.r, c.g, c.b].map((v) => Math.round(v * 255)).join(' ')})`;
+  if (!grey(c)) {
+    const light = 0.21 * c.r + 0.72 * c.g + 0.07 * c.b, lift = (v) => v + (1 - v) * Math.max(0, (0.5 - light) / (1 - light));
+    return rgb({ r: lift(c.r), g: lift(c.g), b: lift(c.b) });
+  }
+  const [a, b] = [c, bg].map((v) => (v.r + v.g + v.b) / 3);
+  return `color-mix(in srgb, var(--text-normal) ${Math.round((Math.abs(a - b) / Math.max(b, 1 - b)) * 100)}%, var(--background-primary))`;
 };
 
 function picture(img) {
@@ -879,40 +884,127 @@ function picture(img) {
   return c.toDataURL();
 }
 
+const page = ({ svg_data, intrinsic_size: [w, h] }) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">${svg_data}</svg>`)}`;
+
+const LAYERS = ['document', 'image', 'highlighter'];
+const CURVES = { const: () => 1, linear: (p) => p, sqrt: Math.sqrt, cbrt: Math.cbrt, pow2: (p) => p ** 2, pow3: (p) => p ** 3 };
+const DASHES = { dotted: [0, 0], dashed_narrow: [1, 0.618], dashed_equidistant: [1, 1], dashed_wide: [1, 1.618] };
+const place = (a) => ([x, y]) => [a[0] * x + a[3] * y + a[6], a[1] * x + a[4] * y + a[7]];
+const matrix = (a) => `matrix(${[0, 1, 3, 4, 6, 7].map((i) => a[i]).join(' ')})`;
+const corners = (l, t, r, b) => [[l, t], [r, t], [r, b], [l, b], [l, t]];
+const bounds = (pts, pad = 0) => pts.reduce(([l, t, r, b], [x, y]) => [Math.min(l, x - pad), Math.min(t, y - pad), Math.max(r, x + pad), Math.max(b, y + pad)], [Infinity, Infinity, -Infinity, -Infinity]);
+const bend = (...p) => Array.from({ length: 33 }, (_, i) => {
+  let q = p;
+  while (q.length > 1) q = q.slice(1).map((to, k) => to.map((v, n) => q[k][n] + ((v - q[k][n]) * i) / 32));
+  return q[0];
+});
+
+const SHAPES = {
+  line: (s) => [[s.start, s.end]],
+  arrow: ({ start, tip }, width) => {
+    const at = Math.atan2(tip[1] - start[1], tip[0] - start[0]), size = 10 + 1.8 * width;
+    const wing = (turn) => [tip[0] + size * Math.cos(at + turn), tip[1] + size * Math.sin(at + turn)];
+    return [[start, tip], [wing((13 / 16) * Math.PI), tip, wing((-13 / 16) * Math.PI)]];
+  },
+  polyline: (s) => [[s.start, ...s.path]],
+  polygon: (s) => [[s.start, ...s.path, s.start]],
+  rect: ({ cuboid: { half_extents: [w, h] }, transform }) => [corners(-w, -h, w, h).map(place(transform.affine))],
+  ellipse: ({ radii: [w, h], transform }) => [Array.from({ length: 73 }, (_, i) => [w * Math.cos((i * Math.PI) / 36), h * Math.sin((i * Math.PI) / 36)]).map(place(transform.affine))],
+  quadbez: (s) => [bend(s.start, s.cp, s.end)],
+  cubbez: (s) => [bend(s.start, s.cp1, s.cp2, s.end)],
+};
+const UNFILLED = ['line', 'arrow', 'polyline'];
+
+function penned({ start, segments }, st) {
+  const curve = CURVES[st.pressure_curve] ?? CURVES.const, lines = [];
+  const add = (pt) => {
+    const width = Math.max(1, Math.round((st.stroke_width * curve(pt[2]) * 4) / curve(0.5)) / 4), last = lines.at(-1);
+    if (last?.[1] === width) last[0].push(pt);
+    else lines.push([last ? [last[0].at(-1), pt] : [pt], width]);
+  };
+  let from = [...start.pos, start.pressure];
+  add(from);
+  for (const s of segments.map((g) => Object.values(g)[0])) {
+    const to = [...s.end.pos, s.end.pressure], via = [s.cp, s.cp1, s.cp2].filter(Boolean).map((c) => [...c, s.end.pressure]);
+    if (via.length) bend(from, ...via, to).slice(1).forEach(add);
+    else add(to);
+    from = to;
+  }
+  return lines;
+}
+
+function typed({ text, text_style: s }, color) {
+  const el = document.body.createDiv('rnote-text'), bytes = new TextEncoder().encode(text);
+  const look = (el, o) => el.setCssStyles({
+    ...(o.color && { color: color(o.color) }),
+    ...(o.font_size && { fontSize: `${o.font_size}px` }),
+    ...(o.font_weight && { fontWeight: o.font_weight < 600 ? 'normal' : String(o.font_weight) }),
+    ...(o.font_style && { fontStyle: o.font_style === 'italic' ? 'italic' : 'normal' }),
+    textDecoration: [o.underline && 'underline', o.strikethrough && 'line-through'].filter(Boolean).join(' '),
+  });
+  look(el, s);
+  if (s.max_width) el.setCssStyles({ [s.alignment === 'start' ? 'maxWidth' : 'width']: `${s.max_width}px`, textAlign: s.alignment === 'fill' ? 'justify' : s.alignment });
+  const marks = s.ranged_text_attributes.map(({ range, attribute }) => [range.start, Math.min(range.end, bytes.length), attribute]);
+  const cuts = [...new Set([0, bytes.length, ...marks.flatMap(([a, b]) => [Math.min(a, b), b])])].sort((a, b) => a - b);
+  cuts.slice(1).forEach((end, i) => {
+    const { text_color, ...o } = Object.assign({}, ...marks.filter(([a, b]) => a <= cuts[i] && b >= end).map(([, , attribute]) => attribute));
+    look(el.createSpan({ text: new TextDecoder().decode(bytes.subarray(cuts[i], end)) }), { ...o, color: text_color });
+  });
+  const size = [el.offsetWidth + 1, el.offsetHeight];
+  el.remove();
+  return [el, size];
+}
+
 async function sketch(buf) {
   const raw = new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'));
   const doc = JSON.parse(await new Response(raw).text()).data.engine_snapshot;
-  const bg = doc.document.config.background.color, box = [Infinity, Infinity, -Infinity, -Infinity];
-  const grow = (x, y) => { box[0] = Math.min(box[0], x); box[1] = Math.min(box[1], y); box[2] = Math.max(box[2], x); box[3] = Math.max(box[3], y); };
-  const all = doc.stroke_components.map((s, i) => [doc.chrono_components[i]?.value?.t ?? 0, s?.value])
-    .filter(([, v]) => v).sort((a, b) => a[0] - b[0]).map(([, v]) => Object.entries(v)[0]);
-  const svg = createSvg('svg'), lines = [];
-  for (const [kind, v] of all) {
-    if (kind === 'bitmapimage') {
-      const a = v.rectangle.transform.affine, [hw, hh] = v.rectangle.cuboid.half_extents;
-      const x = a[6] - hw * a[0], y = a[7] - hh * a[4], w = 2 * hw * a[0], h = 2 * hh * a[4];
-      svg.createSvg('image', { attr: { href: picture(v.image), x, y, width: w, height: h, preserveAspectRatio: 'none' } });
-      grow(x, y);
-      grow(x + w, y + h);
+  const bg = doc.document.config.background.color, svg = createSvg('svg'), edges = [], sheets = [];
+  const rank = (l) => (l?.user_layer === undefined ? LAYERS.indexOf(l) : LAYERS.length + l.user_layer);
+  const all = doc.stroke_components.map((s, i) => [s?.value, doc.chrono_components[i]?.value]).filter(([v]) => v)
+    .sort(([, a], [, b]) => rank(a?.layer) - rank(b?.layer) || (a?.t ?? 0) - (b?.t ?? 0));
+  const cover = (pts, pad) => {
+    const b = bounds(pts, pad);
+    edges.push([b[0], b[1]], [b[2], b[3]]);
+    return b;
+  };
+  const over = (l, t, r, b) => sheets.some((s) => l + r >= 2 * s[0] && l + r <= 2 * s[2] && t + b >= 2 * s[1] && t + b <= 2 * s[3]);
+  for (const [value, chrono] of all) {
+    const [kind, v] = Object.entries(value)[0];
+    if (v.rectangle) {
+      const { transform: { affine }, cuboid: { half_extents: [w, h] } } = v.rectangle;
+      const at = { x: -w, y: -h, width: 2 * w, height: 2 * h, transform: matrix(affine) };
+      svg.createSvg('rect', { attr: { ...at, fill: rgb(bg) } });
+      svg.createSvg('image', { attr: { ...at, href: v.image ? picture(v.image) : page(v), preserveAspectRatio: 'none' } });
+      sheets.push(cover(corners(-w, -h, w, h).map(place(affine))));
       continue;
     }
-    const pts = kind === 'brushstroke' ? [v.path.start.pos, ...v.path.segments.map((g) => Object.values(g)[0].end.pos)]
-      : kind === 'shapestroke' && v.shape.line ? [v.shape.line.start, v.shape.line.end] : null;
-    if (!pts) continue;
-    pts.forEach(([x, y]) => grow(x, y));
-    lines.push([pts.length > 1 ? pts : [pts[0], pts[0]], Object.values(v.style)[0]]);
+    if (kind === 'textstroke') {
+      const a = v.transform.affine, line = v.text_style.font_size, on = over(...bounds([[0, 0], [line, line]].map(place(a))));
+      const [el, [width, height]] = typed(v, (c) => (on ? rgb(c) : tone(c, bg)));
+      svg.createSvg('foreignObject', { attr: { width, height, transform: matrix(a) } }).append(el);
+      cover(corners(0, 0, width, height).map(place(a)));
+      continue;
+    }
+    const [style, st] = Object.entries(v.style ?? {})[0] ?? [], shape = Object.keys(v.shape ?? {})[0], width = Math.max(1, st?.stroke_width);
+    const lines = v.path ? penned(v.path, st) : SHAPES[shape]?.(v.shape[shape], st.stroke_width).map((pts) => [pts, width]);
+    if (!lines) continue;
+    const area = cover(lines.flatMap(([pts]) => pts), width / 2), on = over(...area), color = (c) => (on ? rgb(c) : tone(c, bg));
+    const d = (pts) => `M${(pts.length > 1 ? pts : [pts[0], pts[0]]).map(([x, y]) => `${x.toFixed(1)} ${y.toFixed(1)}`).join('L')}`;
+    const { fill_color: fill, stroke_color: stroke } = st;
+    if (fill?.a && shape && !UNFILLED.includes(shape)) {
+      const alpha = fill.a * (style === 'rough' && st.fill_style !== 'solid' ? 0.4 : 1);
+      svg.createSvg('path', { attr: { d: d(lines[0][0]), style: `fill: ${grey(fill) ? color(fill) : rgb(fill)}; fill-opacity: ${alpha}` } });
+      if (alpha > 0.5 && !grey(fill)) sheets.push(area);
+    }
+    if (!stroke?.a) continue;
+    const g = svg.createSvg('g', { attr: { stroke: color(stroke), opacity: stroke.a * (chrono?.layer === 'highlighter' && !on ? 0.4 : 1) } });
+    const dash = shape && DASHES[st.line_style]?.map((v, i) => width * (v * Math.E + 2 * i)).join(' ');
+    for (const [pts, w] of lines) g.createSvg('path', { attr: { d: d(pts), 'stroke-width': w, ...(dash && { 'stroke-dasharray': dash }) } });
   }
-  if (box[0] === Infinity) return null;
-  for (const [pts, st] of lines) {
-    svg.createSvg('path', { attr: {
-      d: `M${pts.map(([x, y]) => `${x.toFixed(1)} ${y.toFixed(1)}`).join('L')}`,
-      'stroke-width': Math.max(1, st.stroke_width),
-      style: `stroke: ${tone(st.stroke_color, bg)}; stroke-opacity: ${st.stroke_color.a}`,
-    } });
-  }
-  const w = box[2] - box[0] + 4;
-  svg.setAttr('viewBox', `${box[0] - 2} ${box[1] - 10} ${w} ${box[3] - box[1] + 20}`);
-  svg.style.maxWidth = `${w}px`;
+  if (!edges.length) return null;
+  const [l, t, r, b] = bounds(edges);
+  svg.setAttr('viewBox', `${l - 2} ${t - 10} ${r - l + 4} ${b - t + 20}`);
+  svg.style.maxWidth = `${r - l + 4}px`;
   return svg;
 }
 
