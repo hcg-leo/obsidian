@@ -1,4 +1,6 @@
-const { Plugin, MarkdownRenderChild, MarkdownView, Modal, Setting, Notice, Platform, TFile, FileView, Component, requestUrl } = require('obsidian');
+const { Plugin, MarkdownRenderChild, MarkdownView, Modal, Setting, Notice, Platform, TFile, FileView, Component, requestUrl, editorInfoField, editorLivePreviewField } = require('obsidian');
+const { StateField } = require('@codemirror/state');
+const { EditorView, Decoration, WidgetType } = require('@codemirror/view');
 
 const DASHBOARD = 'dashboard.md';
 const LOG = 'dashboard/log.md';
@@ -18,6 +20,7 @@ const SKIP = ['templates', 'onenote', 'kanbans'];
 const CHAT = ['quiz', 'mark', 'transcribe'];
 const STUDY = 'study';
 const RNOTE = 'rnote';
+const RNOTE_LINK = /^\[\[([^[\]|#]+\.rnote)(?:\|[^[\]]*)?\]\][ \t]*$/gm;
 const RNOTE_APP = 'C:/Program Files/Rnote/bin/rnote.exe';
 const REPO = 'https://forgejo.hcg-leo.duckdns.org/hcg-leo/obsidian';
 const REPLY = 'reply.rnote';
@@ -907,19 +910,23 @@ async function sketch(buf) {
       style: `stroke: ${tone(st.stroke_color, bg)}; stroke-opacity: ${st.stroke_color.a}`,
     } });
   }
-  const w = box[2] - box[0] + 20;
-  svg.setAttr('viewBox', `${box[0] - 10} ${box[1] - 10} ${w} ${box[3] - box[1] + 20}`);
+  const w = box[2] - box[0] + 4;
+  svg.setAttr('viewBox', `${box[0] - 2} ${box[1] - 10} ${w} ${box[3] - box[1] + 20}`);
   svg.style.maxWidth = `${w}px`;
   return svg;
 }
 
-const drawing = new WeakMap();
+const drawing = new WeakMap(), drawn = new WeakMap();
 async function ink(app, el, file) {
-  const me = {};
+  const me = {}, at = file.stat.mtime, had = drawn.get(file);
   drawing.set(el, me);
-  const svg = await app.vault.readBinary(file).then(sketch).catch(() => undefined);
-  if (drawing.get(el) !== me) return;
-  if (svg) return el.replaceChildren(svg);
+  let svg = had?.at === at ? had.svg : undefined;
+  if (svg === undefined) {
+    svg = await app.vault.readBinary(file).then(sketch).catch(() => undefined);
+    if (svg !== undefined) drawn.set(file, { at, svg });
+    if (drawing.get(el) !== me) return;
+  }
+  if (svg) return el.replaceChildren(svg.cloneNode(true));
   if (svg === null) return el.setText(`${file.basename} is empty`);
   if (!el.querySelector('svg')) el.setText(`can't read ${file.name}`);
 }
@@ -948,8 +955,8 @@ class InkView extends FileView {
   onUnloadFile() { drawing.delete(this.contentEl); this.contentEl.empty(); }
 }
 
-class InkEmbed extends Component {
-  constructor(app, ctx, file) { super(); this.app = app; this.el = ctx.containerEl; this.file = file; }
+class InkEmbed extends MarkdownRenderChild {
+  constructor(app, ctx, file) { super(ctx.containerEl); this.app = app; this.el = ctx.containerEl; this.file = file; }
 
   onload() {
     this.el.addClass('rnote-ink');
@@ -961,6 +968,51 @@ class InkEmbed extends Component {
 
   loadFile() { return ink(this.app, this.el, this.file); }
 }
+
+class InkWidget extends WidgetType {
+  constructor(app, file) { super(); this.app = app; this.file = file; }
+  eq(o) { return o.file === this.file; }
+
+  toDOM() {
+    const el = createDiv('internal-embed');
+    el.ink = new InkEmbed(this.app, { containerEl: el }, this.file);
+    el.ink.load();
+    el.ink.loadFile();
+    return el;
+  }
+
+  destroy(el) { el.ink.unload(); }
+}
+
+const inkLinks = (app) => {
+  const live = (state) => state.field(editorLivePreviewField, false);
+  const find = (state) => {
+    if (!live(state)) return Decoration.none;
+    const from = state.field(editorInfoField, false)?.file?.path ?? '', found = [];
+    for (const m of state.doc.toString().matchAll(RNOTE_LINK)) {
+      const file = app.metadataCache.getFirstLinkpathDest(m[1], from), end = m.index + m[0].length;
+      if (!file) continue;
+      const widget = new InkWidget(app, file), on = state.selection.ranges.some((r) => r.to >= m.index && r.from <= end);
+      found.push(on ? Decoration.widget({ widget, block: true, side: 1 }).range(end) : Decoration.replace({ widget, block: true }).range(m.index, end));
+    }
+    return Decoration.set(found);
+  };
+  return StateField.define({
+    create: find,
+    update: (v, tr) => (tr.docChanged || tr.selection || tr.reconfigured || live(tr.startState) !== live(tr.state) ? find(tr.state) : v),
+    provide: (f) => EditorView.decorations.from(f),
+  });
+};
+
+const inkParagraph = (app) => (el, ctx) => Promise.all([...el.querySelectorAll('p > a.internal-link[data-href$=".rnote"]')].map((a) => {
+  const edge = (to, n = a[to]) => !n || n.nodeName === 'BR' || (n.nodeName === '#text' && !n.data.trim() && edge(to, n[to]));
+  const file = app.metadataCache.getFirstLinkpathDest(a.dataset.href, ctx.sourcePath);
+  if (!file || a.closest('li') || !edge('previousSibling') || !edge('nextSibling')) return;
+  const span = createSpan('internal-embed'), child = new InkEmbed(app, { containerEl: span }, file);
+  a.replaceWith(span);
+  ctx.addChild(child);
+  return child.loadFile();
+}));
 
 function pack(sizer, renderer) {
   const extra = renderer?.renderExtraMinPx;
@@ -1029,6 +1081,8 @@ module.exports = class Dashboard extends Plugin {
       this.app.embedRegistry.registerExtension(RNOTE, (ctx, file) => new InkEmbed(this.app, ctx, file));
       this.register(() => this.app.embedRegistry.unregisterExtension(RNOTE));
     } catch {}
+    this.registerEditorExtension(inkLinks(this.app));
+    this.registerMarkdownPostProcessor(inkParagraph(this.app));
     this.registerInterval(window.setInterval(() => { this.ticks(); this.finish(); }, 1000));
     this.registerInterval(window.setInterval(() => { this.idle(); this.sync(); }, 30000));
     for (const type of ['keydown', 'pointerdown', 'mousemove', 'wheel', 'touchstart', 'scroll']) {
@@ -1053,6 +1107,7 @@ module.exports = class Dashboard extends Plugin {
       this.registerEvent(v.on('delete', (f) => this.deleted(f)));
       this.registerEvent(v.on('rename', (f, old) => this.renamed(f, old)));
       for (const ev of ['modify', 'create', 'delete', 'rename']) this.registerEvent(v.on(ev, () => this.soon()));
+      for (const ev of ['create', 'delete', 'rename']) this.registerEvent(v.on(ev, (f) => { if (f.extension === RNOTE) this.app.workspace.updateOptions(); }));
       this.registerEvent(this.app.metadataCache.on('changed', () => this.soon()));
       this.registerEvent(this.app.metadataCache.on('changed', (f, _, c) => { if (tagged(c?.frontmatter)) this.hubs(); }));
       this.hubs();

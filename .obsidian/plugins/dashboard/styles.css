@@ -67,7 +67,7 @@
 .dashboard-subject-page tr:hover { background: var(--background-modifier-hover); }
 input[list="dashboard-test-topics"]::-webkit-calendar-picker-indicator { display: none !important; }
 
-.rnote-ink svg { display: block; width: 100%; height: auto; }
-.rnote-ink path { fill: none; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.rnote-ink svg { display: block; width: 100%; height: auto; overflow: visible; }
+.rnote-ink path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
 .internal-embed.rnote-ink { display: block; }
 body:not(.is-mobile) .rnote-ink { cursor: pointer; }
