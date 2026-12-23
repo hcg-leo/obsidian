@@ -74,19 +74,44 @@ module.exports = class Lock extends Plugin {
     }
     this.unlocked = false;
     this.hidden = new Map();
+    this.before = new WeakMap();
     this.addSettingTab(new Settings(this.app, this));
     this.addCommand({ id: 'lock', name: 'lock', callback: () => { this.unlocked = false; this.guardAll(); } });
     this.app.workspace.onLayoutReady(() => {
+      this.note(this.app.workspace.activeLeaf);
+      this.registerEvent(this.app.workspace.on('active-leaf-change', (l) => this.note(l)));
       this.guardAll();
       this.registerEvent(this.app.workspace.on('file-open', () => this.guardAll()));
       this.registerEvent(this.app.workspace.on('layout-change', () => this.guardAll()));
     });
   }
 
+  note(leaf) {
+    if (!leaf || [this.app.workspace.leftSplit, this.app.workspace.rightSplit].includes(leaf.getRoot())) return;
+    const state = leaf.getViewState();
+    if (state.type !== 'empty' && !this.covers(state.state?.file)) this.last = leaf;
+  }
+
+  async back() {
+    const ws = this.app.workspace;
+    let to = this.last;
+    for (const leaf of this.hidden.keys()) {
+      if (!ws.getLeafById(leaf.id)) continue;
+      const state = this.before.get(leaf);
+      if (state && state.type !== 'empty') await leaf.setViewState(state);
+      else leaf.detach();
+    }
+    if (to && ws.getLeafById(to.id)) ws.setActiveLeaf(to, { focus: true });
+  }
+
   guardAll() {
     const leaves = [];
     this.app.workspace.iterateAllLeaves((leaf) => { leaves.push(leaf); });
     if (this.unlocked && !this.restoring && !leaves.some((l) => this.covers(l.getViewState().state?.file))) this.unlocked = false;
+    for (const l of leaves) {
+      const state = l.getViewState();
+      if (!this.hidden.has(l) && !this.covers(state.state?.file)) this.before.set(l, state);
+    }
     leaves.forEach((l) => this.guard(l));
   }
 
@@ -117,7 +142,10 @@ module.exports = class Lock extends Plugin {
       this.restoring = true;
       await Promise.allSettled([...this.hidden].map(([l, s]) => this.app.workspace.getLeafById(l.id) && l.setViewState(s)));
       this.restoring = false;
-    } else if (pw !== null) new Notice('wrong password');
+    } else {
+      if (pw !== null) new Notice('wrong password');
+      await this.back();
+    }
     this.hidden.clear();
     if (ok) this.guardAll();
   }

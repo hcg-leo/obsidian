@@ -116,14 +116,12 @@ make a folder in school for each subject and the rest follows
 
 ## update
 
-run update vault from the command palette (ctrl+r). it pulls the latest setup and reloads, and your notes stay as they are
+run update vault from the command palette (ctrl+r). it pulls the latest setup and reloads, and your notes stay as they are. it needs [git](https://git-scm.com), and works if you downloaded the zip too
 
-if your vault doesn't have that command yet, run this once in its folder with powershell
+if your vault doesn't have that command yet, or it says not a git repository, open powershell in the vault's folder and run this once. then restart obsidian and run update vault
 
 ```
-$old = git rev-parse origin/main
-git fetch
-git rebase --autostash --onto origin/main $old
+irm https://forgejo.hcg-leo.duckdns.org/hcg-leo/obsidian/raw/branch/main/.obsidian/plugins/dashboard/main.js -OutFile .obsidian/plugins/dashboard/main.js
 ```
 
 ## features

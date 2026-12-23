@@ -19,6 +19,7 @@ const CHAT = ['quiz', 'mark', 'transcribe'];
 const STUDY = 'study';
 const RNOTE = 'rnote';
 const RNOTE_APP = 'C:/Program Files/Rnote/bin/rnote.exe';
+const REPO = 'https://forgejo.hcg-leo.duckdns.org/hcg-leo/obsidian';
 const REPLY = 'reply.rnote';
 const GOAL = 30;
 const FOCUS = 30;
@@ -126,8 +127,7 @@ const list = (w) => {
 };
 
 function heat(box, value, picked, pick, say = dur) {
-  box.addClass('study-heat');
-  const weeks = Math.max(1, Math.min(53, Math.floor((box.parentElement.clientWidth - 30) / CELL)));
+  const weeks = Math.max(1, Math.min(53, Math.floor((box.parentElement.clientWidth + 2) / CELL)));
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   const d = monday();
@@ -236,7 +236,7 @@ class Tile extends MarkdownRenderChild {
     const p = this.plugin, el = this.containerEl;
     el.addClass('dashboard-tile');
     this.head = el.createDiv('dashboard-title');
-    this.body = el.createDiv('dashboard-body');
+    this.body = el.createDiv();
     this.setup();
     p.tiles.add(this);
     this.register(() => p.tiles.delete(this));
@@ -318,22 +318,17 @@ class Study extends Tile {
 class Journal extends Tile {
   setup() {
     this.heat = this.body.createDiv();
-    this.info = this.body.createDiv('study-stats');
     this.btn = this.containerEl.createEl('button', { text: 'write' });
     this.btn.addEventListener('click', (e) => { stop(e); this.plugin.app.commands.executeCommandById('daily-notes'); });
   }
 
   async draw() {
-    const words = await this.plugin.words(), today = key(new Date()), k = this.picked, of = (d) => words.get(d) || 0;
-    const say = (n) => `${n} word${n === 1 ? '' : 's'}`, count = (d) => say(of(d));
-    title(this.head, 'journal', streak(of, 1), of(today) > 0, count(today));
+    const words = await this.plugin.words(), today = key(new Date()), of = (d) => words.get(d) || 0;
+    const say = (n) => `${n} word${n === 1 ? '' : 's'}`;
+    const open = (d) => { if (words.has(d)) this.plugin.open(`${JOURNAL}/${d.split('-').reverse().join('-')}.md`); };
+    title(this.head, 'journal', streak(of, 1), of(today) > 0, say(of(today)));
     this.btn.toggleClass('mod-cta', !of(today));
-    heat(this.heat, of, k, (d) => this.pick(d), say);
-    this.info.empty();
-    if (!k) return;
-    const r = pair(this.info, label(k), words.has(k) ? count(k) : 'nothing');
-    r.addClass('study-head');
-    if (words.has(k)) link(r, () => this.plugin.open(`${JOURNAL}/${k.split('-').reverse().join('-')}.md`));
+    heat(this.heat, of, null, open, say);
   }
 }
 
@@ -819,10 +814,31 @@ const run = (cmd, args, opts) => new Promise((done) => {
   p.once('spawn', () => { p.unref(); done(true); });
 });
 
+async function adopt(cwd, git) {
+  const fs = require('fs'), dir = `${cwd}/.update`, at = (...args) => git(`--git-dir=${dir}/.git`, '--work-tree=.', ...args);
+  const clear = () => fs.rmSync(dir, { recursive: true, force: true });
+  clear();
+  try {
+    await git('clone', '-q', '-n', REPO, dir);
+    await at('add', '-A', '--', '.', ':!.update');
+    let base, least = Infinity;
+    for (const c of (await at('rev-list', 'HEAD')).split('\n')) {
+      const n = (await at('diff', '--cached', '--name-only', c)).split('\n').filter(Boolean).length;
+      if (n < least) [base, least] = [c, n];
+    }
+    await at('reset', '-q', base);
+    fs.renameSync(`${dir}/.git`, `${cwd}/.git`);
+  } finally {
+    clear();
+  }
+  await git('checkout', '-q', '--', '.obsidian/plugins/dashboard', '.obsidian/plugins/lock');
+}
+
 async function pull(cwd) {
   const env = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
   const git = (...args) => new Promise((done, fail) => require('child_process').execFile('git', args, { cwd, env, windowsHide: true },
-    (e, out, err) => (e ? fail(new Error(err.trim() || e.message)) : done(out.trim()))));
+    (e, out, err) => (e ? fail(new Error(e.code === 'ENOENT' ? 'install git from git-scm.com, then restart obsidian' : err.trim() || e.message)) : done(out.trim()))));
+  if (!require('fs').existsSync(`${cwd}/.git`)) await adopt(cwd, git);
   const upstream = await git('rev-parse', '--symbolic-full-name', '@{u}'), old = await git('rev-parse', upstream);
   await git('fetch');
   if (await git('rev-list', '--count', `HEAD..${upstream}`) === '0') return false;
