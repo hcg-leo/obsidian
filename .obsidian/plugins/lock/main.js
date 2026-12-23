@@ -140,7 +140,8 @@ module.exports = class Lock extends Plugin {
     if (ok) {
       this.unlocked = true;
       this.restoring = true;
-      await Promise.allSettled([...this.hidden].map(([l, s]) => this.app.workspace.getLeafById(l.id) && l.setViewState(s)));
+      const { activeLeaf } = this.app.workspace;
+      await Promise.allSettled([...this.hidden].map(([l, s]) => this.app.workspace.getLeafById(l.id) && l.setViewState({ ...s, state: { ...s.state, mode: 'source' }, active: l === activeLeaf })));
       this.restoring = false;
     } else {
       if (pw !== null) new Notice('wrong password');

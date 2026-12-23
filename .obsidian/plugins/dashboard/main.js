@@ -45,6 +45,7 @@ const NEXT_WITHIN = 14;
 const REST = 3;
 const HUB = 'hub';
 const TILES = ['quotes', 'tasks', 'calendar', 'school', 'friends', 'journal', 'claude'];
+const LATER = ['remotely-save', 'obsidian-spaced-repetition', 'various-complements'];
 const COLOURS = [0xa3be8c, 0xebcb8b, 0x81a1c1, 0xd08770, 0xb48ead, 0xbf616a, 0x8fbcbb, 0x5e81ac, 0x88c0d0];
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 const WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
@@ -1246,7 +1247,10 @@ module.exports = class Dashboard extends Plugin {
     } });
     this.addCommand({ id: 'choose-tiles', name: 'choose tiles', callback: () => new Choose(this).open() });
     this.addCommand({ id: 'update-vault', name: 'update vault', callback: () => this.update() });
-    this.registerObsidianProtocolHandler('sync', () => this.app.commands.executeCommandById('remotely-save:start-sync'));
+    this.registerObsidianProtocolHandler('sync', async () => {
+      await this.later();
+      this.app.commands.executeCommandById('remotely-save:start-sync');
+    });
     this.hide();
     const block = (type, make) => this.registerMarkdownCodeBlockProcessor(type, (_, el, ctx) => {
       if (ctx.sourcePath !== DASHBOARD) return ctx.addChild(make(el));
@@ -1271,6 +1275,7 @@ module.exports = class Dashboard extends Plugin {
     watch(document);
     this.app.workspace.onLayoutReady(async () => {
       const v = this.app.vault;
+      idle(() => this.later(), 200);
       this.registerEvent(this.app.workspace.on('file-open', (f) => { this.read(); this.mark(); if (f) this.stretch(f.path, Date.now()); }));
       this.registerEvent(this.app.workspace.on('window-open', (w, win) => watch(win.document)));
       for (const w of this.app.workspace.floatingSplit?.children || []) if (w.doc) watch(w.doc);
@@ -1300,6 +1305,13 @@ module.exports = class Dashboard extends Plugin {
       this.sync(true);
       idle(() => this.warm(), 500);
     });
+  }
+
+  later() {
+    const { plugins } = this.app;
+    return this.loading || (this.loading = (async () => {
+      for (const id of LATER) if (!plugins.plugins[id]) await plugins.enablePlugin(id).catch(() => {});
+    })());
   }
 
   logged() {
