@@ -14,7 +14,10 @@ argument: $ARGUMENTS
 2. replace each embed with its text, in place
    - words exactly as written. unreadable: the best guess from the context and the vault's notes
    - keep units, symbols and marks like `[3]`
-3. mistake note: the pictures can be anywhere, in any order, with or without `## q` and `?`. rebuild the body under the properties as one `## q` block per question part that lost marks, in paper order, with the stem it needs
+3. mistake note: the pictures can be anywhere, in any order, with or without `## q` and `?`. rebuild the body under the properties as one `## q` block per question part that lost marks, in paper order
+   - every block is reviewed alone and shuffled, so it must be answerable by itself: repeat in it every stem, method, equation, value (also ones found in earlier parts), diagram, graph and table it uses, even if another block has them
+   - something it needs isn't pictured: write what the answer shows of it, and say so in the reply
+   - check each block as if it's the only one seen
    - the question above the `?`. under it the mark scheme answer, or else the owner's answer with the class corrections applied. corrections are in another colour, on and around the answer: crossings out, words added with `^`, replacements, notes in the margin
    - a correction saying why marks were lost (like `not s for speed`) is the block's last line
    - leave out ticks, mark point numbers and scores. the score by the marks (`2` by `(4)`) says which parts lost marks

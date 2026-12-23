@@ -12,6 +12,7 @@ const TASKS = 'kanbans/tasks.md';
 const TODO = 'to-do';
 const DONE = 'completed';
 const INBOX = 'inbox';
+const ONENOTE = 'onenote';
 const SCHOOL = 'school';
 const MISTAKES = 'school/mistakes';
 const TEMPLATE = 'templates/mistake.md';
@@ -24,10 +25,14 @@ const RNOTE_LINK = /^\[\[([^[\]|#]+\.rnote)(?:\|[^[\]]*)?\]\][ \t]*$/gm;
 const RNOTE_APP = 'C:/Program Files/Rnote/bin/rnote.exe';
 const REPO = 'https://forgejo.hcg-leo.duckdns.org/hcg-leo/obsidian';
 const REPLY = 'reply.rnote';
+const QUESTION = 'reply.md';
 const GOAL = 30;
 const FOCUS = 30;
 const IDLE_GAP = 5 * 60000;
-const INPUT_WINDOW = 2 * 60000;
+const READ_LEAST = 3 * 60000;
+const READ_GAP = 2 * 60000;
+const LEAST = 2 * 60000;
+const JUST_NOW = 15000;
 const BEAT_EVERY = 15000;
 const SYNC_EVERY = 5 * 60000;
 const CHECK_EVERY = 20 * 60000;
@@ -65,9 +70,17 @@ const level = (v, top) => (v <= 0 ? 0 : Math.min(4, Math.ceil((4 * v) / Math.max
 const named = (t) => (t || '').replace(/[`#]/g, ' ').trim().toLowerCase().replace(/\s+/g, ' ');
 const dayNo = () => Math.floor((Date.now() - new Date().getTimezoneOffset() * 60000) / 86400000);
 const md = (f) => f instanceof TFile && f.extension === 'md';
+const CANVAS = 'canvas';
+const READABLE = ['md', RNOTE, CANVAS, 'pdf', 'png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'avif', 'bmp'];
+const INPUTS = ['keydown', 'beforeinput', 'paste', 'cut', 'drop', 'pointerdown', 'touchstart', 'wheel'];
+const TYPING = INPUTS.slice(0, 5);
+const readable = (f) => f instanceof TFile && READABLE.includes(f.extension);
+const flat = (t) => t.replace(/[,·:]/g, ' ').replace(/\s+/g, ' ').trim();
+const plural = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
 const base = (path) => path.split('/').pop().replace(/\.(md|rnote)$/, '');
 const hub = (path) => { const p = inside(path, SCHOOL) || []; return p.length === 2 && base(path) === p[0]; };
 const studied = (path) => (inside(path, SCHOOL) || []).length > 1 && !hub(path);
+const learnt = (path) => studied(path) || !!inside(path, ONENOTE) || path === REPLY || path === QUESTION;
 const tagged = (fm) => [].concat(fm?.tags ?? []).flatMap((t) => String(t).split(/[\s,]+/)).some((t) => t.replace(/^#/, '') === HUB);
 const grouped = (f) => (f.parent?.name === f.basename
   ? `path:"${f.basename}/"`
@@ -108,6 +121,11 @@ const parts = (t) => {
   return [t.slice(0, i).trim(), t.slice(i).replace(/^## (summary|cards)$/gim, '').trim()];
 };
 const notesOf = (t) => parts(clean(t))[0].replace(/\s+/g, ' ');
+const wordsIn = (...all) => all.join(' ').split(/\s+/).filter(Boolean).length;
+const written = (f, t) => {
+  if (f.extension !== CANVAS) return t;
+  try { return JSON.parse(t).nodes.map((n) => n.text || '').filter(Boolean).join('\n\n'); } catch { return ''; }
+};
 
 function work(before, after) {
   const old = reviews(before);
@@ -118,15 +136,15 @@ function work(before, after) {
     else old.splice(i, 1);
   }
   const [a, b] = parts(clean(before)), [c, d] = parts(clean(after));
-  return { cards, notes: a !== c, summaries: b !== d };
+  return { cards, notes: a !== c, summaries: b !== d, words: wordsIn(c, d) - wordsIn(a, b) };
 }
 
 const KINDS = ['reviewed', 'notes', 'summaries', 'rnote', 'read', 'claude'];
-const empty = () => ({ cards: 0, ...Object.fromEntries(KINDS.map((k) => [k, []])) });
+const empty = () => ({ cards: 0, words: 0, strokes: 0, ...Object.fromEntries(KINDS.map((k) => [k, []])) });
 const list = (w) => {
   const seen = [...w.notes, ...w.summaries, ...w.rnote], { notes, summaries, rnote, claude } = w, read = w.read.filter((n) => !seen.includes(n));
-  const cards = w.cards && `${w.cards} card${w.cards === 1 ? '' : 's'}${w.reviewed.length ? `: ${w.reviewed.join(', ')}` : ''}`;
-  return [cards, ...Object.entries({ notes, summaries, rnote, read, claude }).map(([k, v]) => v.length && `${k}: ${v.join(', ')}`)].filter(Boolean);
+  const cards = w.cards && `${plural(w.cards, 'card')}${w.reviewed.length ? `: ${w.reviewed.join(', ')}` : ''}`;
+  return [cards, w.words > 0 && plural(w.words, 'word'), w.strokes > 0 && plural(w.strokes, 'stroke'), ...Object.entries({ notes, summaries, rnote, read, claude }).map(([k, v]) => v.length && `${k}: ${v.join(', ')}`)].filter(Boolean);
 };
 
 function heat(box, value, picked, pick, say = dur) {
@@ -186,11 +204,28 @@ const streak = (get, goal = GOAL) => {
 };
 
 const topics = (parts) => parts.flatMap((x) => x.trim().match(NAMED)?.[1].split(', ') ?? []);
-const how = (v) => [['in notes', v.notes], ['on the timer', v.timer], ['typed in, not counted', v.hand], ['before joining, not counted', v.old]].filter(([, n]) => n > 0).map(([s, n]) => [s, dur(n)]);
+const inline = (all) => all.filter(Boolean).map((t) => t.replace(/ /g, ' ')).join(' · ');
+const did = (parts) => Object.fromEntries(parts.map((x) => x.trim().match(/^(?:(\d+) (card|word|stroke)s?\b|(notes|summaries|rnote|read|claude): (.+)$)/)).filter(Boolean)
+  .map(([, n, what, kind, names]) => (kind ? [kind, names.split(', ').length] : [`${what}s`, +n])));
+const says = ({ how, did: d = {} }) => {
+  const all = [
+    d.cards && plural(d.cards, 'card'),
+    d.words ? `wrote ${plural(d.words, 'word')}` : (d.notes || d.summaries) && 'edited notes',
+    d.strokes ? plural(d.strokes, 'pen stroke') : d.rnote && 'wrote in rnote',
+    d.read && `read ${plural(d.read, 'note')}`,
+    d.claude && 'claude',
+  ].filter(Boolean);
+  if (how === 'timer') all.unshift(all.length ? 'timer' : 'timer only');
+  return all;
+};
+const uncounted = ({ notes = 0, timer = 0, hand = 0, count = 0 }) => Math.min(hand, Math.max(0, notes + timer + hand - count));
+const how = (v) => [['in notes', v.notes], ['on the timer', v.timer], ['typed in', v.hand - uncounted(v)], ['typed in, not counted', uncounted(v)], ['before joining, not counted', v.old]].filter(([, n]) => n > 0).map(([s, n]) => [s, dur(n)]);
 const sums = (lines) => lines.reduce((v, l) => {
   v[l.signed ? (l.timer ? 'timer' : 'notes') : 'hand'] += l.min;
   return v;
 }, { notes: 0, timer: 0, hand: 0 });
+
+const enough = (s) => s.last - s.start >= (s.work.cards ? 30000 : LEAST);
 
 const split = (subjects, total) => {
   const other = subjects.reduce((n, [, v]) => n - v, total);
@@ -797,16 +832,47 @@ class Friends extends Tile {
 
   friend(days, wins) {
     const el = this.body.createDiv('study-friend'), k = this.picked, from = key(monday()), sum = (n, all) => all.reduce((a, v) => a + (v[n] || 0), 0);
-    const box = el.createDiv(), info = el.createDiv('study-stats');
-    heat(box, (d) => days[d]?.min || 0, k, (d) => this.pick(d));
-    const some = Object.entries(days).filter(([d]) => (k ? d === k : d >= from)).map(([, v]) => v), subjects = {};
-    for (const v of some) for (const [s, n] of Object.entries(v.subjects)) subjects[named(s)] = (subjects[named(s)] || 0) + n;
-    const [total, notes, timer, hand] = ['min', 'notes', 'timer', 'hand'].map((n) => sum(n, some));
-    stats(info, k && label(k), total, [
-      split(Object.entries(subjects).sort((a, b) => b[1] - a[1]), total),
-      how({ notes, timer, hand, old: total - notes - timer - hand }),
-      [[k ? 'cards that day' : 'cards this week', String(sum('cards', some))], ['weeks won', String(wins)], ['all time', dur(sum('min', Object.values(days)))]],
-    ]);
+    heat(el.createDiv(), (d) => days[d]?.min || 0, k, (d) => this.pick(d));
+    const info = el.createDiv('study-stats'), some = Object.entries(days).filter(([d]) => (k ? d === k : d >= from)).sort(([a], [b]) => b.localeCompare(a)), all = some.map(([, v]) => v);
+    const [total, notes, timer, hand] = ['min', 'notes', 'timer', 'hand'].map((n) => sum(n, all)), log = k && days[k]?.log;
+    const head = pair(info, k ? `week › ${label(k)}` : 'this week', dur(total));
+    head.addClass('study-head');
+    if (k) link(head, () => this.pick(k));
+    const rows = (list) => {
+      const box = list.length && info.createDiv('study-group');
+      return list.map(([a, b]) => pair(box, a, b));
+    };
+    if (log?.length) this.sessions(info.createDiv('study-group'), log);
+    else {
+      const subjects = {};
+      for (const v of all) for (const [s, n] of Object.entries(v.subjects)) subjects[named(s)] = (subjects[named(s)] || 0) + n;
+      rows(split(Object.entries(subjects).sort((a, b) => b[1] - a[1]), total));
+    }
+    if (!k) {
+      const active = some.filter(([, v]) => v.min);
+      rows(active.map(([d, v]) => [label(d), dur(v.min)])).forEach((r, i) => link(r, () => this.pick(active[i][0])));
+    }
+    const foot = info.createDiv('study-group study-foot');
+    for (const [n, text] of [[all.reduce((n, v) => n + uncounted(v), 0), 'typed in, not counted'], [total - notes - timer - hand, 'before joining, not counted']]) {
+      if (n > 0) foot.createDiv({ cls: 'is-low', text: `${dur(n)} ${text}` });
+    }
+    if (!log?.length) {
+      const cards = sum('cards', all);
+      for (const text of [
+        inline([notes > 0 && `${dur(notes)} notes`, timer > 0 && `${dur(timer)} timer`]),
+        inline([cards && plural(cards, 'card'), !k && plural(wins, 'win'), !k && `${dur(sum('min', Object.values(days)))} total`]),
+      ]) if (text) foot.createDiv({ text });
+    }
+    if (!foot.childElementCount) foot.remove();
+  }
+
+  sessions(box, log) {
+    for (const s of [...log].sort((a, b) => a.at.localeCompare(b.at))) {
+      const el = box.createDiv('study-session');
+      pair(el, s.subjects.map(named).join(', ') || 'no subject', dur(s.min));
+      const line = el.createDiv({ cls: 'study-foot', text: inline([s.at && (s.to ? `${s.at}-${s.to}` : s.at), ...says(s)]) });
+      if (s.how === 'hand') line.createSpan({ cls: 'is-low', text: `${line.textContent ? ' · ' : ''}typed in` });
+    }
   }
 }
 
@@ -955,9 +1021,32 @@ function typed({ text, text_style: s }, color) {
   return [el, size];
 }
 
-async function sketch(buf) {
+async function snapshot(buf) {
   const raw = new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'));
-  const doc = JSON.parse(await new Response(raw).text()).data.engine_snapshot;
+  return JSON.parse(await new Response(raw).text()).data.engine_snapshot;
+}
+
+async function penwork(buf) {
+  const all = (await snapshot(buf)).stroke_components.map((s) => s?.value).filter((v) => v && !Object.values(v)[0]?.rectangle);
+  return [all.length, JSON.stringify(all).length];
+}
+
+const rnoteOpen = () => new Promise((done) => {
+  const win = process.platform === 'win32';
+  require('child_process').execFile(win ? 'tasklist' : 'pgrep', win ? ['/fi', 'imagename eq rnote.exe', '/nh'] : ['-xi', RNOTE], { windowsHide: true }, (_, out) => done(win ? /rnote/i.test(out) : !!out?.trim()));
+});
+
+const sent = (line) => {
+  try {
+    const { type, isMeta, isSidechain, timestamp, message } = JSON.parse(line), c = message?.content;
+    if (type !== 'user' || isMeta || isSidechain || (Array.isArray(c) && c.some((x) => x.type === 'tool_result'))) return 0;
+    const text = typeof c === 'string' ? c : c.find((x) => x.type === 'text')?.text ?? '';
+    return /^(<(local-command|task-notification|bash-)|\[SYSTEM)/.test(text) ? 0 : Date.parse(timestamp) || 0;
+  } catch { return 0; }
+};
+
+async function sketch(buf) {
+  const doc = await snapshot(buf);
   const bg = doc.document.config.background.color, svg = createSvg('svg'), edges = [], sheets = [];
   const rank = (l) => (l?.user_layer === undefined ? LAYERS.indexOf(l) : LAYERS.length + l.user_layer);
   const all = doc.stroke_components.map((s, i) => [s?.value, doc.chrono_components[i]?.value]).filter(([v]) => v)
@@ -1134,7 +1223,7 @@ function pack(sizer, renderer) {
 
 module.exports = class Dashboard extends Plugin {
   async onload() {
-    this.data = Object.assign({ session: null, study: null, pending: {}, gone: [], done: [], hidden: [], focus: FOCUS }, await this.loadData());
+    this.data = Object.assign({ session: null, study: null, pending: {}, gone: [], done: [], inks: {}, hidden: [], focus: FOCUS }, await this.loadData());
     this.data.gone = this.data.gone.filter((g) => Date.now() - g.at < GONE_FOR);
     this.days = new Map();
     this.lines = [];
@@ -1143,7 +1232,8 @@ module.exports = class Dashboard extends Plugin {
     this.snap = new Map();
     this.chats = new Set();
     this.touched = 0;
-    this.beatAt = 0;
+    this.typed = new Map();
+    this.reads = new Map();
     this.synced = 0;
     this.met = 0;
     this.refused = false;
@@ -1156,9 +1246,7 @@ module.exports = class Dashboard extends Plugin {
     } });
     this.addCommand({ id: 'choose-tiles', name: 'choose tiles', callback: () => new Choose(this).open() });
     this.addCommand({ id: 'update-vault', name: 'update vault', callback: () => this.update() });
-    const sync = 'remotely-save:start-sync', old = 'obsidian-advanced-uri', { enabledPlugins, manifests } = this.app.plugins, run = () => this.app.commands.executeCommandById(sync);
-    this.registerObsidianProtocolHandler('sync', run);
-    if (!enabledPlugins.has(old) || !manifests[old]) this.registerObsidianProtocolHandler('advanced-uri', (q) => { if (q.commandid === sync) run(); });
+    this.registerObsidianProtocolHandler('sync', () => this.app.commands.executeCommandById('remotely-save:start-sync'));
     this.hide();
     const block = (type, make) => this.registerMarkdownCodeBlockProcessor(type, (_, el, ctx) => {
       if (ctx.sourcePath !== DASHBOARD) return ctx.addChild(make(el));
@@ -1177,12 +1265,15 @@ module.exports = class Dashboard extends Plugin {
     this.registerMarkdownPostProcessor(inkParagraph(this.app));
     this.registerInterval(window.setInterval(() => { this.ticks(); this.finish(); }, 1000));
     this.registerInterval(window.setInterval(() => { this.idle(); this.sync(); }, 30000));
-    for (const type of ['keydown', 'pointerdown', 'mousemove', 'wheel', 'touchstart', 'scroll']) {
-      this.registerDomEvent(document, type, () => this.input(), { capture: true, passive: true });
-    }
+    const watch = (doc) => {
+      for (const type of INPUTS) this.registerDomEvent(doc, type, (e) => this.input(e, doc), { capture: true, passive: true });
+    };
+    watch(document);
     this.app.workspace.onLayoutReady(async () => {
       const v = this.app.vault;
-      this.registerEvent(this.app.workspace.on('file-open', () => { this.read(); this.mark(); }));
+      this.registerEvent(this.app.workspace.on('file-open', (f) => { this.read(); this.mark(); if (f) this.stretch(f.path, Date.now()); }));
+      this.registerEvent(this.app.workspace.on('window-open', (w, win) => watch(win.document)));
+      for (const w of this.app.workspace.floatingSplit?.children || []) if (w.doc) watch(w.doc);
       this.registerEvent(this.app.workspace.on('layout-change', () => this.mark()));
       this.read();
       this.mark();
@@ -1190,9 +1281,9 @@ module.exports = class Dashboard extends Plugin {
       this.app.workspace.iterateRootLeaves((l) => { used = used || l.getViewState().type !== 'empty'; });
       if (!used) this.goDashboard();
       await this.logged();
-      const files = v.getMarkdownFiles().filter((f) => studied(f.path) || inside(f.path, INBOX));
+      const files = v.getFiles().filter((f) => (md(f) || f.extension === CANVAS) && (studied(f.path) || inside(f.path, INBOX)));
       const texts = await Promise.all(files.map((f) => v.cachedRead(f)));
-      files.forEach((f, i) => this.snap.set(f.path, texts[i]));
+      files.forEach((f, i) => this.snap.set(f.path, written(f, texts[i])));
       for (const path of Object.keys(this.data.pending)) if (!v.getAbstractFileByPath(path)) await this.lost(path);
       this.registerEvent(v.on('modify', (f) => this.changed(f, false)));
       this.registerEvent(v.on('create', (f) => this.changed(f, true)));
@@ -1376,10 +1467,10 @@ module.exports = class Dashboard extends Plugin {
     d.setDate(d.getDate() - REST);
     for (const l of this.lines) for (const n of l.names) for (const x of [n, n.replace(/^\S+ /, '')]) if (!(seen.get(x) > l.k)) seen.set(x, l.k);
     const last = (...names) => names.map((n) => seen.get(n) || '').sort().pop();
-    for (const s of this.subjects()) for (const f of this.topics(s)) all.set(`${s}/${f.basename}`, { subject: s, name: f.basename, file: f, seen: last(f.basename) });
+    for (const s of this.subjects()) for (const f of this.topics(s)) all.set(`${s}/${f.basename}`, { subject: s, name: f.basename, file: f, seen: last(flat(f.basename)) });
     for (const t of tests) {
       const k = `${t.subject}/${t.topic}`;
-      all.set(k, { subject: t.subject, name: t.topic, file: t.file, ...all.get(k), pct: t.pct, seen: last(t.topic, t.file.basename) });
+      all.set(k, { subject: t.subject, name: t.topic, file: t.file, ...all.get(k), pct: t.pct, seen: last(flat(t.topic), flat(t.file.basename)) });
     }
     const rested = (t) => t.seen < key(d), weak = (t) => t.pct !== undefined && grade(t.pct) < 9;
     return [...all.values()].filter((t) => !subject || t.subject === subject)
@@ -1387,10 +1478,10 @@ module.exports = class Dashboard extends Plugin {
   }
 
   owners() {
-    const subjects = this.subjects(), owner = new Map();
-    for (const f of this.app.vault.getFiles()) {
-      const p = inside(f.path, MISTAKES) || inside(f.path, SCHOOL);
-      if (p?.length > 1 && (md(f) || f.extension === RNOTE)) owner.set(f.basename, p[0]);
+    const subjects = this.subjects(), owner = new Map(), rank = (f) => (inside(f.path, SCHOOL) ? 1 + md(f) : 0);
+    for (const f of this.app.vault.getFiles().filter(readable).sort((a, b) => rank(a) - rank(b))) {
+      const p = inside(f.path, MISTAKES) || inside(f.path, SCHOOL), s = p ? p.length > 1 && p[0] : inside(f.path, ONENOTE) && about(f.path.replace(/\//g, ' '), subjects);
+      if (s) owner.set(flat(f.basename), s);
     }
     return (n) => owner.get(n) ?? owner.get(n.replace(/^\S+ /, '')) ?? about(n, subjects);
   }
@@ -1440,8 +1531,9 @@ module.exports = class Dashboard extends Plugin {
     const m = this.data.session, s = m || this.data.study;
     if (!s) return null;
     const end = m ? Math.min(m.yes, m.until) : s.last;
-    const min = minus([s.start, end], this.data.done).reduce((n, [a, b]) => n + minutes(b - a), 0);
-    return min > 0 ? { k: key(new Date(s.start)), min, cards: s.work.cards, names: topics([`focus: ${m?.subject || ''}`, ...list(s.work)]), timer: !!m, signed: true } : null;
+    if (!m && !enough(s)) return null;
+    const min = minus([s.start, end], this.data.done).reduce((n, [a, b]) => n + minutes(b - a), 0), parts = [`focus: ${m?.subject || ''}`, ...list(s.work)];
+    return min > 0 ? { k: key(new Date(s.start)), at: time(new Date(s.start)), to: time(new Date(end)), min, cards: s.work.cards, names: topics(parts), did: did(parts), timer: !!m, signed: true } : null;
   }
 
   async call(u, method, path = '', body = undefined) {
@@ -1476,7 +1568,9 @@ module.exports = class Dashboard extends Plugin {
     this.data.unsent = false;
     const of = this.owners(), by = new Map(), days = {};
     for (const l of this.lines.concat(this.going() ?? [])) by.set(l.k, [...(by.get(l.k) || []), l]);
-    for (const [k, lines] of by) days[k] = { ...sums(lines), cards: lines.reduce((n, l) => n + (l.signed ? l.cards : 0), 0), subjects: Object.fromEntries(whole(this.times(lines, of))) };
+    for (const [k, lines] of by) days[k] = { ...sums(lines), cards: lines.reduce((n, l) => n + (l.signed ? l.cards : 0), 0), subjects: Object.fromEntries(whole(this.times(lines, of))), log: lines.filter((l) => l.min > 0).map((l) => ({
+      at: l.at, to: l.to, min: l.min, subjects: [...new Set(l.names.map(of).filter(Boolean))], how: l.signed ? (l.timer ? 'timer' : 'notes') : 'hand', did: l.did,
+    })) };
     const r = await this.call(u, 'PUT', `${u.username}.json`, JSON.stringify({ days }));
     if (r?.status !== 200 || JSON.parse(r.text).held) this.data.unsent = true;
     this.save();
@@ -1596,28 +1690,53 @@ module.exports = class Dashboard extends Plugin {
     this.saving = window.setTimeout(() => this.saveData(this.data), 5000);
   }
 
-  input() {
-    const t = Date.now();
-    if ((!Platform.isMobile && !document.hasFocus()) || document.visibilityState !== 'visible') return;
-    this.touched = t;
-    if (t - this.beatAt < BEAT_EVERY) return;
-    this.beatAt = t;
-    const f = this.app.workspace.getActiveFile();
-    if (!md(f) && f?.extension !== RNOTE) return;
-    if (studied(f.path)) this.beat(t, { read: [f.basename] });
-    else if (inside(f.path, INBOX)) this.pend(f.path, t);
+  input(e, doc) {
+    const t = Date.now(), ws = this.app.workspace;
+    if ((!Platform.isMobile && !doc.hasFocus()) || doc.visibilityState !== 'visible') return;
+    if (e.type !== 'wheel') this.touched = t;
+    let f = null;
+    ws.iterateAllLeaves((l) => { if (l.view?.containerEl?.contains(e.target)) f = l.view.file; });
+    if (!f && e.type === 'keydown' && e.target === doc.body && !doc.querySelector('.modal-container')) f = ws.getActiveFile();
+    if (!f) return;
+    if (TYPING.includes(e.type) || (f.extension === CANVAS && e.type === 'pointerdown')) this.typed.set(f.path, t);
+    this.look(f, t);
   }
 
-  async beat(t, w) {
+  stretch(path, t) {
+    let r = this.reads.get(path);
+    if (!r || t - r.last > READ_GAP) this.reads.set(path, r = { from: t, beat: 0 });
+    r.last = t;
+    return r;
+  }
+
+  async look(f, t) {
+    const inbox = inside(f.path, INBOX);
+    if (!readable(f) || (!inbox && !learnt(f.path)) || (inside(f.path, ONENOTE) && !about(f.path.replace(/\//g, ' '), this.subjects()))) return;
+    this.here(t);
+    const r = this.stretch(f.path, t), from = r.from;
+    if (t - from < READ_LEAST || t - r.beat < BEAT_EVERY) return;
+    r.beat = t;
+    if (inbox) this.pend(f.path, t, { from });
+    else await this.beat(t, { read: [await this.called(f)] }, from);
+  }
+
+  async called(f) {
+    const q = (f.path === REPLY || f.path === QUESTION) && this.file(QUESTION);
+    return flat((q && (await this.app.vault.cachedRead(q)).match(/^# (.+)$/m)?.[1]) || f.basename);
+  }
+
+  async beat(t, w, since = t) {
     let into = this.data.session?.work;
     this.here(t);
     if (!into) {
-      if (this.data.study && t - this.data.study.last > IDLE_GAP) await this.flush();
-      const s = this.data.study || (this.data.study = { start: t, last: t, work: empty() });
+      const from = Math.min(t, Math.max(since, ...this.data.done.map(([, b]) => b)));
+      if (this.data.study && from - this.data.study.last > (since < t ? READ_GAP : IDLE_GAP)) await this.flush();
+      const s = this.data.study || (this.data.study = { start: from, last: t, work: empty() });
+      s.start = Math.min(s.start, from);
       s.last = Math.max(s.last, t);
       into = s.work;
     }
-    into.cards += w.cards || 0;
+    for (const k of ['cards', 'words', 'strokes']) into[k] = (into[k] || 0) + (w[k] || 0);
     for (const k of KINDS) for (const n of w[k] || []) if (!into[k].includes(n)) into[k].push(n);
     this.save();
   }
@@ -1629,13 +1748,16 @@ module.exports = class Dashboard extends Plugin {
     this.hush();
   }
 
-  pend(path, t, text) {
+  pend(path, t, { from = t, text, words = 0, strokes = 0, wrote = false }) {
     const p = this.data.pending[path] || (this.data.pending[path] = { spans: [], text: '' });
     const last = p.spans[p.spans.length - 1];
     this.here(t);
-    if (last && t - last[1] <= IDLE_GAP) last[1] = t;
-    else p.spans.push([t, t]);
+    if (last && from - last[1] <= (from < t ? READ_GAP : IDLE_GAP)) last[1] = t;
+    else p.spans.push([from, t]);
     if (text !== undefined) p.text = notesOf(text);
+    p.words = (p.words || 0) + words;
+    p.strokes = (p.strokes || 0) + strokes;
+    p.wrote = p.wrote || wrote;
     this.save();
   }
 
@@ -1647,7 +1769,7 @@ module.exports = class Dashboard extends Plugin {
     const s = this.data.study;
     this.data.study = null;
     this.save();
-    if (minutes(s.last - s.start) < 1) return;
+    if (!enough(s)) return;
     this.remember([s.start, s.last]);
     await this.append([entry(s.start, s.last, list(s.work))]);
   }
@@ -1658,12 +1780,13 @@ module.exports = class Dashboard extends Plugin {
 
   async credit(p, path) {
     const cuts = this.data.study ? this.data.done.concat([[this.data.study.start, this.data.study.last]]) : this.data.done;
-    const lines = [], what = `${path.endsWith(`.${RNOTE}`) ? RNOTE : 'notes'}: ${base(path)}`;
+    const lines = [], kind = p.wrote ? (path.endsWith(`.${RNOTE}`) ? 'rnote' : 'notes') : 'read', w = { ...empty(), words: p.words, strokes: p.strokes, [kind]: [flat(base(path))] };
     for (const span of p.spans) {
       for (const [a, b] of minus(span, cuts)) {
-        if (minutes(b - a) < 1) continue;
+        if (b - a < LEAST) continue;
         this.remember([a, b]);
-        lines.push(entry(a, b, [what]));
+        lines.push(entry(a, b, list(w)));
+        w.words = w.strokes = 0;
       }
     }
     this.save();
@@ -1681,35 +1804,43 @@ module.exports = class Dashboard extends Plugin {
 
   async inked(f, created) {
     if (!Platform.isDesktopApp) return;
-    const t = Date.now();
-    if (inside(f.path, INBOX)) return this.pend(f.path, t);
-    if (!studied(f.path) && f.path !== REPLY) return;
-    const i = created ? this.data.gone.findIndex((g) => g.text === f.name) : -1;
-    if (i >= 0) return this.credit(this.data.gone.splice(i, 1)[0], f.path);
-    await this.beat(t, { rnote: [f.basename] });
+    const t = Date.now(), inbox = inside(f.path, INBOX);
+    if (!inbox && !studied(f.path) && f.path !== REPLY) return;
+    const now = await this.app.vault.readBinary(f).then(penwork).catch(() => null), had = this.data.inks[f.path] || (created ? [0, 0] : null);
+    if (!now) return;
+    this.data.inks[f.path] = now;
+    this.save();
+    if (!now[0] || String(now) === String(had) || !await rnoteOpen()) return;
+    const strokes = had ? Math.max(0, now[0] - had[0]) : 0;
+    if (inbox) this.pend(f.path, t, { strokes, wrote: true });
+    else await this.beat(t, { strokes, rnote: [await this.called(f)] });
   }
 
   async changed(f, created) {
     if (f.path === LOG) return this.refresh();
-    if (f.extension === RNOTE) return this.inked(f, created);
-    if (!md(f)) return;
     const school = studied(f.path), inbox = inside(f.path, INBOX);
+    if (created && school && readable(f) && !md(f)) {
+      const i = this.data.gone.findIndex((g) => g.text === f.name);
+      if (i >= 0) return this.credit(this.data.gone.splice(i, 1)[0], f.path);
+    }
+    if (f.extension === RNOTE) return this.inked(f, created);
+    if (!md(f) && f.extension !== CANVAS) return;
     if (!school && !inbox) return;
-    const text = await this.app.vault.read(f);
+    const text = written(f, await this.app.vault.read(f));
     const before = this.snap.has(f.path) ? this.snap.get(f.path) : created ? '' : null;
     this.snap.set(f.path, text);
-    const t = Date.now(), mine = t - this.touched < INPUT_WINDOW;
-    if (school) await this.match(f.path, text);
+    const t = Date.now(), typed = t - (this.typed.get(f.path) || 0) < JUST_NOW;
+    if (school && md(f)) await this.match(f.path, text);
     if (before === null || before === text) return;
+    const w = work(before, text);
     if (inbox) {
-      if (mine) this.pend(f.path, t, text);
+      if (typed) this.pend(f.path, t, { text, words: w.words, wrote: true });
       else if (this.data.pending[f.path]) this.data.pending[f.path].text = notesOf(text);
       return;
     }
-    if (!mine) return;
-    const w = work(before, text);
-    if (!w.cards && !w.notes && !w.summaries) return;
-    await this.beat(t, { cards: w.cards, reviewed: w.cards ? [f.basename] : [], notes: w.notes ? [f.basename] : [], summaries: w.summaries ? [f.basename] : [] });
+    const cards = !created && t - this.touched < JUST_NOW ? w.cards : 0, notes = typed && w.notes, summaries = typed && w.summaries, name = [flat(f.basename)];
+    if (!cards && !notes && !summaries) return;
+    await this.beat(t, { cards, words: typed ? w.words : 0, reviewed: cards ? name : [], notes: notes ? name : [], summaries: summaries ? name : [] });
   }
 
   async deleted(f) {
@@ -1724,7 +1855,7 @@ module.exports = class Dashboard extends Plugin {
     const p = this.data.pending[path];
     delete this.data.pending[path];
     this.save();
-    if (path.endsWith(`.${RNOTE}`)) {
+    if (!path.endsWith('.md')) {
       const name = path.split('/').pop(), f = this.app.vault.getFiles().find((x) => x.name === name && studied(x.path));
       if (f) return this.credit(p, f.path);
       return void this.data.gone.push({ ...p, text: name, at: Date.now() });
@@ -1740,7 +1871,11 @@ module.exports = class Dashboard extends Plugin {
   async renamed(f, old) {
     const text = this.snap.get(old);
     this.snap.delete(old);
-    if (md(f) && (studied(f.path) || inside(f.path, INBOX))) this.snap.set(f.path, text ?? await this.app.vault.cachedRead(f));
+    if (this.data.inks[old]) {
+      this.data.inks[f.path] = this.data.inks[old];
+      delete this.data.inks[old];
+    }
+    if ((md(f) || f.extension === CANVAS) && (studied(f.path) || inside(f.path, INBOX))) this.snap.set(f.path, text ?? written(f, await this.app.vault.cachedRead(f)));
     if (f.path === LOG || old === LOG) this.refresh();
     const was = inside(old, SCHOOL), now = inside(f.path, SCHOOL);
     if (f.children && was?.length === 1 && old !== MISTAKES) return this.moved(was[0], now?.length === 1 && now[0]);
@@ -1824,7 +1959,7 @@ module.exports = class Dashboard extends Plugin {
   live() {
     const now = Date.now(), m = this.data.session, s = this.data.study;
     if (m) return minutes(Math.min(now, m.until) - m.start);
-    return s && now - s.last <= IDLE_GAP ? minutes(s.last - s.start) : 0;
+    return s && enough(s) && now - s.last <= IDLE_GAP ? minutes(s.last - s.start) : 0;
   }
 
   decks() {
@@ -1896,7 +2031,8 @@ module.exports = class Dashboard extends Plugin {
           spans.set(k, [...had, span]);
         }
         days.set(k, (days.get(k) || 0) + min);
-        lines.push({ k, min, cards: +(l.match(/ · (\d+) cards?\b/)?.[1] || 0), names: topics(l.split(' · ').slice(1)), timer: / · focus\b/.test(l), signed: !!code && !!mac && k >= recent && code === await mac(l) });
+        const parts = l.split(' · ').slice(1), at = (h, n) => (h ? `${h.padStart(2, '0')}:${n}` : '');
+        lines.push({ k, at: at(m[4], m[5]), to: at(m[6], m[7]), min, did: did(parts), cards: +(l.match(/ · (\d+) cards?\b/)?.[1] || 0), names: topics(parts), timer: / · focus\b/.test(l), signed: !!code && !!mac && k >= recent && code === await mac(l) });
       }
     }
     this.days = days;
@@ -1925,7 +2061,7 @@ module.exports = class Dashboard extends Plugin {
     const path = require('path'), fs = require('fs').promises;
     const root = process.env.CLAUDE_CONFIG_DIR || path.join(require('os').homedir(), '.claude');
     const dir = path.join(root, 'projects', this.app.vault.adapter.getBasePath().replace(/[^a-zA-Z0-9]/g, '-'));
-    let file = null, seen = at;
+    let file = null, pos = 0;
     const find = async () => {
       let first = Infinity, out = null;
       for (const n of await fs.readdir(dir)) {
@@ -1942,9 +2078,15 @@ module.exports = class Dashboard extends Plugin {
         if (!file) return Date.now() - at > IDLE_GAP;
         this.chats.add(file);
       }
-      const t = (await fs.stat(file)).mtimeMs;
-      if (t > seen) { seen = t; await this.beat(t, { claude: [what] }); }
-      return Date.now() - seen > 60 * 60000;
+      const { size, mtimeMs } = await fs.stat(file);
+      if (size > pos) {
+        const h = await fs.open(file), buf = Buffer.alloc(size - pos);
+        await h.read(buf, 0, buf.length, pos).finally(() => h.close());
+        const end = buf.lastIndexOf(10) + 1;
+        pos += end;
+        for (const t of buf.toString('utf8', 0, end).split('\n').map(sent)) if (t >= at - 5000) await this.beat(t, { claude: [what] });
+      }
+      return Date.now() - mtimeMs > 60 * 60000;
     };
     const id = window.setInterval(() => check().catch(() => true).then((done) => {
       if (!done) return;
