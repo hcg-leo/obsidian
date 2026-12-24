@@ -45,7 +45,7 @@ const NEXT_WITHIN = 14;
 const REST = 3;
 const HUB = 'hub';
 const TILES = ['quotes', 'tasks', 'calendar', 'school', 'friends', 'journal', 'claude'];
-const LATER = ['remotely-save', 'obsidian-spaced-repetition', 'various-complements'];
+const LATER = ['obsidian-kanban', 'obsidian-spaced-repetition', 'various-complements', 'remotely-save'];
 const COLOURS = [0xa3be8c, 0xebcb8b, 0x81a1c1, 0xd08770, 0xb48ead, 0xbf616a, 0x8fbcbb, 0x5e81ac, 0x88c0d0];
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 const WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
@@ -398,6 +398,10 @@ const lane = (lines, name) => {
   return [i + 1, j];
 };
 
+const shown = (n) => n?.type === 'leaf' ? [n.state?.type] : (n?.type === 'tabs' ? [n.children?.[n.currentTab || 0]] : n?.children || []).flatMap(shown);
+
+const URGENT = /^!+(?!\[)\s*(?=\S)/;
+
 const todo = (text) => {
   const lines = text.split('\n'), at = lane(lines, TODO);
   return at ? lines.slice(...at).flatMap((l) => l.match(/^- \[ \] (.*)/)?.[1] ?? []) : [];
@@ -484,14 +488,15 @@ class Todo extends Tile {
     this.done = this.done.filter((x) => x.day === today);
     this.body.empty();
     if (!all.length && !this.done.length) return this.row('nothing to do');
-    for (const raw of all) this.task(raw, null);
+    for (const raw of [...all.filter((t) => URGENT.test(t)), ...all.filter((t) => !URGENT.test(t))]) this.task(raw, null);
     for (const x of this.done) this.task(x.raw, x);
   }
 
   task(raw, was) {
-    const p = this.plugin, r = this.row(plain(raw), '', () => p.open(TASKS)), box = r.createEl('input', { type: 'checkbox', cls: 'task-list-item-checkbox' });
+    const p = this.plugin, r = this.row(plain(raw.replace(URGENT, '')), '', () => p.open(TASKS)), box = r.createEl('input', { type: 'checkbox', cls: 'task-list-item-checkbox' });
     r.prepend(box);
     r.toggleClass('is-done', !!was);
+    r.toggleClass('is-bad', URGENT.test(raw));
     box.checked = !!was;
     box.addEventListener('click', (e) => e.stopPropagation());
     box.addEventListener('change', async () => {
@@ -574,7 +579,10 @@ class Dates extends Tile {
 class Cards extends Tile {
   setup() {
     this.head.remove();
-    link(this.containerEl, () => this.plugin.app.commands.executeCommandById('obsidian-spaced-repetition:srs-review-flashcards'));
+    link(this.containerEl, async () => {
+      await this.plugin.later();
+      this.plugin.app.commands.executeCommandById('obsidian-spaced-repetition:srs-review-flashcards');
+    });
   }
 
   async draw() {
@@ -1224,6 +1232,7 @@ function pack(sizer, renderer) {
 
 module.exports = class Dashboard extends Plugin {
   async onload() {
+    await this.hold();
     this.data = Object.assign({ session: null, study: null, pending: {}, gone: [], done: [], inks: {}, hidden: [], focus: FOCUS }, await this.loadData());
     this.data.gone = this.data.gone.filter((g) => Date.now() - g.at < GONE_FOR);
     this.days = new Map();
@@ -1275,6 +1284,7 @@ module.exports = class Dashboard extends Plugin {
     watch(document);
     this.app.workspace.onLayoutReady(async () => {
       const v = this.app.vault;
+      delete this.app.plugins.enablePlugin;
       idle(() => this.later(), 200);
       this.registerEvent(this.app.workspace.on('file-open', (f) => { this.read(); this.mark(); if (f) this.stretch(f.path, Date.now()); }));
       this.registerEvent(this.app.workspace.on('window-open', (w, win) => watch(win.document)));
@@ -1310,8 +1320,21 @@ module.exports = class Dashboard extends Plugin {
   later() {
     const { plugins } = this.app;
     return this.loading || (this.loading = (async () => {
-      for (const id of LATER) if (!plugins.plugins[id]) await plugins.enablePlugin(id).catch(() => {});
+      for (const id of LATER) {
+        if (plugins.plugins[id] || !plugins.enabledPlugins.has(id)) continue;
+        await new Promise((r) => idle(r));
+        await plugins.enablePlugin(id).catch(() => {});
+      }
     })());
+  }
+
+  async hold() {
+    const { plugins, workspace } = this.app, { enablePlugin } = plugins;
+    if (workspace.layoutReady) return;
+    const layout = await workspace.readWorkspaceFile?.().catch(() => null), board = shown(layout?.main).includes('kanban');
+    for (const id of LATER) if (plugins.enabledPlugins.delete(id)) plugins.enabledPlugins.add(id);
+    plugins.enablePlugin = (id, ...rest) => LATER.includes(id) && !(board && id === 'obsidian-kanban') ? Promise.resolve(true) : enablePlugin.call(plugins, id, ...rest);
+    this.register(() => delete plugins.enablePlugin);
   }
 
   logged() {

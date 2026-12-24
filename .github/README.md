@@ -6,99 +6,28 @@ my obsidian vault - pretty minimal and yes nord theme
 
 everything works by hand. claude only speeds it up
 
+## layout
+
+the setup
+
 ```
-.
-├── .claude
-│   ├── skills
-│   │   ├── mark
-│   │   │   └── SKILL.md
-│   │   ├── quiz
-│   │   │   └── SKILL.md
-│   │   ├── summarise
-│   │   │   ├── ink.py
-│   │   │   ├── rnote.py
-│   │   │   └── SKILL.md
-│   │   └── transcribe
-│   │       ├── crop.py
-│   │       └── SKILL.md
-│   ├── CLAUDE.md
-│   └── settings.json
-├── .github
-│   ├── dashboard.png
-│   └── README.md
-├── .obsidian
-│   ├── plugins
-│   │   ├── dashboard
-│   │   │   ├── main.js
-│   │   │   ├── manifest.json
-│   │   │   └── styles.css
-│   │   ├── lock
-│   │   │   ├── main.js
-│   │   │   ├── manifest.json
-│   │   │   └── styles.css
-│   │   ├── obsidian-importer
-│   │   │   ├── data.json
-│   │   │   ├── main.js
-│   │   │   ├── manifest.json
-│   │   │   └── styles.css
-│   │   ├── obsidian-kanban
-│   │   │   ├── data.json
-│   │   │   ├── main.js
-│   │   │   ├── manifest.json
-│   │   │   └── styles.css
-│   │   ├── obsidian-spaced-repetition
-│   │   │   ├── data.json
-│   │   │   ├── main.js
-│   │   │   ├── manifest.json
-│   │   │   └── styles.css
-│   │   ├── obsidian-vimrc-support
-│   │   │   ├── main.js
-│   │   │   └── manifest.json
-│   │   ├── remotely-save
-│   │   │   ├── .gitignore
-│   │   │   ├── main.js
-│   │   │   ├── manifest.json
-│   │   │   └── styles.css
-│   │   └── various-complements
-│   │       ├── data.json
-│   │       ├── main.js
-│   │       ├── manifest.json
-│   │       └── styles.css
-│   ├── snippets
-│   │   ├── geist.css
-│   │   └── nord.css
-│   ├── app.json
-│   ├── appearance.json
-│   ├── community-plugins.json
-│   ├── core-plugins.json
-│   ├── daily-notes.json
-│   ├── graph.json
-│   ├── hotkeys.json
-│   └── templates.json
-├── dashboard
-├── inbox
-├── kanbans
-│   ├── +
-│   ├── media.md
-│   └── tasks.md
-├── notes
-│   ├── journal
-│   └── quotes.md
-├── onenote
-├── school
-│   └── mistakes
-├── templates
-│   ├── hub.md
-│   ├── journal.md
-│   ├── mistake.md
-│   ├── task.md
-│   └── topic.md
-├── .gitignore
-├── .obsidian.vimrc
-├── dashboard.md
-├── LICENSE
-├── reply.rnote
-└── snapshot.bat
+.claude      claude's rules, commands and the scripts they use
+.github      this readme
+.obsidian    settings, hotkeys, plugins, theme and vimrc
+```
+
+the vault
+
+```
+dashboard.md    the homepage
+reply.rnote     where you write quiz answers
+dashboard       calendar and study log, hidden in obsidian
+inbox           new notes with no home yet
+kanbans         task and media boards
+notes           personal notes, quotes and the journal
+onenote         raw onenote imports, hidden in obsidian
+school          a folder per subject, and mistakes from tests
+templates       what new notes start from
 ```
 
 ## install

@@ -10,8 +10,8 @@ argument: $ARGUMENTS
 
 1. source: the matching note or `.rnote` in `inbox/`, `school/` or `notes/`, or a section in `onenote/`. no argument: list `inbox/` notes and rnotes, `school/` notes with no summary or cards, and `onenote/` sections with no topic note, newest first, and ask
 2. read it, images too. handwriting becomes pngs in the scratchpad, then read every png printed
-   - onenote ink `.svg`: `python .claude/skills/summarise/ink.py <svg> <png>`
-   - `.rnote`: `python .claude/skills/summarise/rnote.py <rnote> <png>`
+   - onenote ink `.svg`: `python .claude/scripts/ink.py <svg> <png>`
+   - `.rnote`: `python .claude/scripts/rnote.py <rnote> <png>`
 3. school goes in `school/<subject>/`, personal in `notes/`. check for an existing note first. unclear: ask
 4. the note: `## notes` with the owner's notes exactly as written, then `## summary` and `## cards`
    - a onenote section has no notes (the raw copy stays in `onenote/`). an rnote is just `![[<name>.rnote]]`, never typed up

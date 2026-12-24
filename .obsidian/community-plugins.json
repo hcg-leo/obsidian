@@ -1,6 +1,9 @@
 [
   "lock",
-  "obsidian-kanban",
   "dashboard",
-  "obsidian-vimrc-support"
+  "obsidian-vimrc-support",
+  "obsidian-kanban",
+  "obsidian-spaced-repetition",
+  "various-complements",
+  "remotely-save"
 ]
