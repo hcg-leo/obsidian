@@ -1,6 +1,8 @@
 {
   "markdown:add-metadata-property": [],
-  "workspace:new-tab": [
+  "workspace:new-tab": [],
+  "workspace:close-window": [],
+  "file-explorer:new-file": [
     {
       "modifiers": [
         "Mod"
@@ -8,8 +10,6 @@
       "key": "T"
     }
   ],
-  "workspace:close-window": [],
-  "file-explorer:new-file": [],
   "file-explorer:new-file-in-new-pane": [],
   "editor:delete-paragraph": [],
   "editor:follow-link": [
@@ -89,7 +89,7 @@
       "modifiers": [
         "Mod"
       ],
-      "key": "W"
+      "key": "Q"
     }
   ],
   "workspace:goto-tab-1": [
@@ -198,6 +198,15 @@
         "Mod"
       ],
       "key": "`"
+    }
+  ],
+  "dashboard:add-task": [
+    {
+      "modifiers": [
+        "Mod",
+        "Shift"
+      ],
+      "key": "T"
     }
   ],
   "file-explorer:reveal-active-file": [

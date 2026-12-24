@@ -25,6 +25,7 @@
 .dashboard-page .markdown-preview-sizer > div { grid-column: 1 / -1; }
 .dashboard-page .markdown-preview-sizer > div:has(> .dashboard-school, > .dashboard-tile) { grid-column: auto; margin-bottom: 1em; padding: 1em; border: 1px solid var(--background-modifier-border); }
 .dashboard-page .markdown-preview-sizer > div:has(> .dashboard-quote) { grid-column: 1 / -1; }
+.dashboard-quote .dashboard-side { white-space: normal; }
 .dashboard-school > div + div { margin-top: 1.5em; }
 .dashboard-no-quotes .dashboard-page .markdown-preview-sizer > div:has(> .block-language-quotes),
 .dashboard-no-tasks .dashboard-page .markdown-preview-sizer > div:has(> .block-language-tasks),

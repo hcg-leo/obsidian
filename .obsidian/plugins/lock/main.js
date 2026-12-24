@@ -94,7 +94,7 @@ module.exports = class Lock extends Plugin {
 
   async back() {
     const ws = this.app.workspace;
-    let to = this.last;
+    const to = this.last;
     for (const leaf of this.hidden.keys()) {
       if (!ws.getLeafById(leaf.id)) continue;
       const state = this.before.get(leaf);

@@ -1,4 +1,4 @@
-const { Plugin, MarkdownRenderChild, MarkdownView, Modal, Setting, Notice, Platform, TFile, FileView, Component, requestUrl, editorInfoField, editorLivePreviewField } = require('obsidian');
+const { Plugin, MarkdownRenderChild, MarkdownView, Modal, Setting, Notice, Platform, TFile, FileView, requestUrl, editorInfoField, editorLivePreviewField } = require('obsidian');
 const { StateField } = require('@codemirror/state');
 const { EditorView, Decoration, WidgetType } = require('@codemirror/view');
 
@@ -45,7 +45,7 @@ const NEXT_WITHIN = 14;
 const REST = 3;
 const HUB = 'hub';
 const TILES = ['quotes', 'tasks', 'calendar', 'school', 'friends', 'journal', 'claude'];
-const LATER = ['remotely-save', 'obsidian-spaced-repetition', 'various-complements'];
+const LATER = ['obsidian-kanban', 'obsidian-spaced-repetition', 'various-complements', 'remotely-save'];
 const COLOURS = [0xa3be8c, 0xebcb8b, 0x81a1c1, 0xd08770, 0xb48ead, 0xbf616a, 0x8fbcbb, 0x5e81ac, 0x88c0d0];
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 const WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
@@ -385,8 +385,8 @@ class Quote extends Tile {
     el.empty();
     if (!all.length) return el.setText(`add quotes to ${QUOTES}`);
     const [, q, by] = all[dayNo() % all.length].match(/^(.+?)(?: - ((?:(?! - ).)+))?$/);
-    el.createSpan({ text: q });
-    if (by) el.createSpan({ cls: 'dashboard-side', text: ` - ${by}` });
+    el.createDiv({ text: q });
+    if (by) el.createDiv({ cls: 'dashboard-side', text: `- ${by}` });
   }
 }
 
@@ -397,6 +397,10 @@ const lane = (lines, name) => {
   while (j < lines.length && !/^(## |\*\*\*|%%)/.test(lines[j])) j++;
   return [i + 1, j];
 };
+
+const shown = (n) => n?.type === 'leaf' ? [n.state?.type] : (n?.type === 'tabs' ? [n.children?.[n.currentTab || 0]] : n?.children || []).flatMap(shown);
+
+const URGENT = /^!+(?!\[)\s*(?=\S)/;
 
 const todo = (text) => {
   const lines = text.split('\n'), at = lane(lines, TODO);
@@ -467,7 +471,7 @@ class Todo extends Tile {
     this.head.setText('tasks');
     this.done = [];
     link(this.head, () => p.open(TASKS));
-    const input = this.containerEl.createEl('input', { type: 'text', attr: { placeholder: 'add a task' } });
+    const input = this.input = this.containerEl.createEl('input', { type: 'text', attr: { placeholder: 'add a task' } });
     input.addEventListener('keydown', async (e) => {
       if (e.key === 'Escape') return input.blur();
       if (e.key !== 'Enter' || !input.value.trim()) return;
@@ -484,14 +488,15 @@ class Todo extends Tile {
     this.done = this.done.filter((x) => x.day === today);
     this.body.empty();
     if (!all.length && !this.done.length) return this.row('nothing to do');
-    for (const raw of all) this.task(raw, null);
+    for (const raw of [...all.filter((t) => URGENT.test(t)), ...all.filter((t) => !URGENT.test(t))]) this.task(raw, null);
     for (const x of this.done) this.task(x.raw, x);
   }
 
   task(raw, was) {
-    const p = this.plugin, r = this.row(plain(raw), '', () => p.open(TASKS)), box = r.createEl('input', { type: 'checkbox', cls: 'task-list-item-checkbox' });
+    const p = this.plugin, r = this.row(plain(raw.replace(URGENT, '')), '', () => p.open(TASKS)), box = r.createEl('input', { type: 'checkbox', cls: 'task-list-item-checkbox' });
     r.prepend(box);
     r.toggleClass('is-done', !!was);
+    r.toggleClass('is-bad', URGENT.test(raw));
     box.checked = !!was;
     box.addEventListener('click', (e) => e.stopPropagation());
     box.addEventListener('change', async () => {
@@ -574,7 +579,10 @@ class Dates extends Tile {
 class Cards extends Tile {
   setup() {
     this.head.remove();
-    link(this.containerEl, () => this.plugin.app.commands.executeCommandById('obsidian-spaced-repetition:srs-review-flashcards'));
+    link(this.containerEl, async () => {
+      await this.plugin.later();
+      this.plugin.app.commands.executeCommandById('obsidian-spaced-repetition:srs-review-flashcards');
+    });
   }
 
   async draw() {
@@ -1224,6 +1232,7 @@ function pack(sizer, renderer) {
 
 module.exports = class Dashboard extends Plugin {
   async onload() {
+    await this.hold();
     this.data = Object.assign({ session: null, study: null, pending: {}, gone: [], done: [], inks: {}, hidden: [], focus: FOCUS }, await this.loadData());
     this.data.gone = this.data.gone.filter((g) => Date.now() - g.at < GONE_FOR);
     this.days = new Map();
@@ -1241,12 +1250,15 @@ module.exports = class Dashboard extends Plugin {
     this.asking = null;
     this.friends = await this.app.vault.adapter.read(FRIENDS).then((t) => JSON.parse(t)).catch(() => ({}));
     this.addCommand({ id: 'open-dashboard', name: 'open dashboard', callback: () => this.goDashboard() });
+    this.addCommand({ id: 'add-task', name: 'add task', callback: () => this.goTask() });
     this.addCommand({ id: 'import-notes', name: 'import notes', callback: async () => {
       await this.app.plugins.enablePlugin('obsidian-importer');
       this.app.commands.executeCommandById('obsidian-importer:open-modal');
     } });
     this.addCommand({ id: 'choose-tiles', name: 'choose tiles', callback: () => new Choose(this).open() });
     this.addCommand({ id: 'update-vault', name: 'update vault', callback: () => this.update() });
+    this.registerObsidianProtocolHandler('task', () => this.app.workspace.onLayoutReady(() => this.goTask()));
+    this.registerObsidianProtocolHandler('focus', () => this.app.workspace.onLayoutReady(() => (this.asking ? this.yes() : this.focus(''))));
     this.registerObsidianProtocolHandler('sync', async () => {
       await this.later();
       this.app.commands.executeCommandById('remotely-save:start-sync');
@@ -1275,6 +1287,7 @@ module.exports = class Dashboard extends Plugin {
     watch(document);
     this.app.workspace.onLayoutReady(async () => {
       const v = this.app.vault;
+      delete this.app.plugins.enablePlugin;
       idle(() => this.later(), 200);
       this.registerEvent(this.app.workspace.on('file-open', (f) => { this.read(); this.mark(); if (f) this.stretch(f.path, Date.now()); }));
       this.registerEvent(this.app.workspace.on('window-open', (w, win) => watch(win.document)));
@@ -1310,8 +1323,21 @@ module.exports = class Dashboard extends Plugin {
   later() {
     const { plugins } = this.app;
     return this.loading || (this.loading = (async () => {
-      for (const id of LATER) if (!plugins.plugins[id]) await plugins.enablePlugin(id).catch(() => {});
+      for (const id of LATER) {
+        if (plugins.plugins[id] || !plugins.enabledPlugins.has(id)) continue;
+        await new Promise((r) => idle(r));
+        await plugins.enablePlugin(id).catch(() => {});
+      }
     })());
+  }
+
+  async hold() {
+    const { plugins, workspace } = this.app, { enablePlugin } = plugins;
+    if (workspace.layoutReady) return;
+    const layout = await workspace.readWorkspaceFile?.().catch(() => null), board = shown(layout?.main).includes('kanban');
+    for (const id of LATER) if (plugins.enabledPlugins.delete(id)) plugins.enabledPlugins.add(id);
+    plugins.enablePlugin = (id, ...rest) => LATER.includes(id) && !(board && id === 'obsidian-kanban') ? Promise.resolve(true) : enablePlugin.call(plugins, id, ...rest);
+    this.register(() => delete plugins.enablePlugin);
   }
 
   logged() {
@@ -1446,11 +1472,28 @@ module.exports = class Dashboard extends Plugin {
     if (!await this.show(path)) await this.app.workspace.getLeaf(false).openFile(f);
   }
 
-  async goDashboard() {
-    const ws = this.app.workspace, f = this.file(DASHBOARD);
-    if (!f || await this.show(DASHBOARD)) return;
+  goDashboard() {
+    return this.goTab(DASHBOARD, { mode: 'preview' });
+  }
+
+  async goTab(path, state) {
+    const ws = this.app.workspace, f = this.file(path);
+    if (!f || await this.show(path)) return;
     const blank = ws.getLeavesOfType('empty').find((l) => l.getRoot() === ws.rootSplit);
-    await (blank || ws.getLeaf('tab')).openFile(f, { active: true, state: { mode: 'preview' } });
+    await (blank || ws.getLeaf('tab')).openFile(f, { active: true, state });
+  }
+
+  async goTask() {
+    await this.later();
+    await this.goTab(TASKS);
+    for (let i = 0; i < 60; i++) {
+      const board = this.app.workspace.getLeavesOfType('kanban').find((l) => l.view.file?.path === TASKS)?.view.containerEl;
+      const list = [...board?.querySelectorAll('.kanban-plugin__lane') || []].find((el) => el.querySelector('.kanban-plugin__lane-title-text')?.textContent.trim().toLowerCase() === TODO);
+      const box = list?.querySelector('.kanban-plugin__item-form .cm-content');
+      if (box) return box.focus();
+      list?.querySelector('.kanban-plugin__new-item-button')?.click();
+      await sleep(50);
+    }
   }
 
   read() {
@@ -1966,6 +2009,15 @@ module.exports = class Dashboard extends Plugin {
     if (this.day && this.day !== day) this.soon();
     this.day = day;
     this.tiles.forEach((t) => t.tick?.());
+    this.tell();
+  }
+
+  tell() {
+    if (!Platform.isDesktopApp || !this.ready) return;
+    const today = key(new Date()), m = this.data.session, text = [today, (this.days.get(today) || 0) + this.live(), m ? m.until : 0, this.asking ? 1 : 0].join(' ');
+    if (text === this.told) return;
+    this.told = text;
+    require('fs').writeFile(require('path').join(require('os').tmpdir(), 'study.txt'), text, () => {});
   }
 
   live() {

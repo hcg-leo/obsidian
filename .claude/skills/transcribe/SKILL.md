@@ -25,7 +25,7 @@ argument: $ARGUMENTS
    - full marks: leave it out. no mark scheme, or the corrections don't make a full answer: complete it from the vault's notes on the topic, else own knowledge. no reason from the marker: write the last line from what the answer missed
    - keep anything the owner typed, in its block. drop empty blocks
 4. diagrams, graphs and results tables: crop just that part into the same `+/` as `<note> <n>.png` and embed it there
-   - `python .claude/skills/transcribe/crop.py <picture> <out.png> x0 y0 x1 y1`, edges as fractions (0 to 1)
+   - `python .claude/scripts/crop.py <picture> <out.png> x0 y0 x1 y1`, edges as fractions (0 to 1)
    - view the crop, redo it if it cuts anything or keeps text, margins or page edges
 5. delete each original once nothing in the vault embeds it
 6. reply: one line per picture, and which answers were completed
