@@ -1,9 +1,9 @@
 .theme-dark,
 .theme-light {
   color-scheme: dark;
-  --font-text-theme: 'Geist Mono', 'SF Mono', Consolas, monospace;
-  --font-interface-theme: 'Geist Mono', 'SF Mono', Consolas, monospace;
-  --font-monospace-theme: 'Geist Mono', 'SF Mono', Consolas, monospace;
+  --font-text-theme: 'Geist Mono', monospace;
+  --font-interface-theme: 'Geist Mono', monospace;
+  --font-monospace-theme: 'Geist Mono', monospace;
   --font-ui-smaller: 13px;
   --font-ui-small: 13px;
   --font-ui-medium: 13px;

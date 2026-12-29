@@ -1283,12 +1283,15 @@ module.exports = class Dashboard extends Plugin {
     this.registerInterval(window.setInterval(() => { this.idle(); this.sync(); }, 30000));
     const watch = (doc) => {
       for (const type of INPUTS) this.registerDomEvent(doc, type, (e) => this.input(e, doc), { capture: true, passive: true });
+      this.registerDomEvent(doc.defaultView, 'focus', () => this.paste?.());
+      if (Platform.isDesktopApp) this.registerDomEvent(doc.defaultView.navigator.clipboard, 'clipboardchange', () => this.paste?.());
     };
     watch(document);
     this.app.workspace.onLayoutReady(async () => {
       const v = this.app.vault;
       delete this.app.plugins.enablePlugin;
       idle(() => this.later(), 200);
+      this.yank();
       this.registerEvent(this.app.workspace.on('file-open', (f) => { this.read(); this.mark(); if (f) this.stretch(f.path, Date.now()); }));
       this.registerEvent(this.app.workspace.on('window-open', (w, win) => watch(win.document)));
       for (const w of this.app.workspace.floatingSplit?.children || []) if (w.doc) watch(w.doc);
@@ -1329,6 +1332,22 @@ module.exports = class Dashboard extends Plugin {
         await plugins.enablePlugin(id).catch(() => {});
       }
     })());
+  }
+
+  yank() {
+    const last = window.CodeMirrorAdapter?.Vim?.getRegisterController().unnamedRegister;
+    if (!last || !Platform.isDesktopApp) return;
+    const { setText } = last;
+    last.setText = function (text, ...how) {
+      setText.call(this, text, ...how);
+      if (text) activeWindow.navigator.clipboard.writeText(text).catch(() => {});
+    };
+    this.register(() => delete last.setText);
+    this.paste = async () => {
+      const text = (await activeWindow.navigator.clipboard.readText().catch(() => '')).replace(/\r\n/g, '\n');
+      if (text && text !== last.toString()) setText.call(last, text);
+    };
+    this.paste();
   }
 
   async hold() {
@@ -2013,11 +2032,12 @@ module.exports = class Dashboard extends Plugin {
   }
 
   tell() {
-    if (!Platform.isDesktopApp || !this.ready) return;
-    const today = key(new Date()), m = this.data.session, text = [today, (this.days.get(today) || 0) + this.live(), m ? m.until : 0, this.asking ? 1 : 0].join(' ');
+    if (!Platform.isWin || !this.ready) return;
+    const today = key(new Date()), m = this.data.session, of = (d) => (this.days.get(d) || 0) + (d === today ? this.live() : 0);
+    const text = [today, of(today), m ? m.until : 0, this.asking ? 1 : 0, m ? m.start : 0, streak(of)].join(' ');
     if (text === this.told) return;
     this.told = text;
-    require('fs').writeFile(require('path').join(require('os').tmpdir(), 'study.txt'), text, () => {});
+    require('fs').writeFile(require('path').join(process.env.LOCALAPPDATA, 'wm', 'study.txt'), text, () => {});
   }
 
   live() {
