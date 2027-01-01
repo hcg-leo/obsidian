@@ -70,9 +70,11 @@
 .dashboard-subject-page tr:hover { background: var(--background-modifier-hover); }
 input[list="dashboard-test-topics"]::-webkit-calendar-picker-indicator { display: none !important; }
 
-.rnote-ink svg { display: block; width: 100%; height: auto; overflow: visible; }
+.rnote-ink svg { display: block; width: 100%; height: auto; margin: 0 auto 1em; box-sizing: border-box; border: 1px solid var(--background-modifier-border); }
 .rnote-ink path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
 .rnote-ink foreignObject { overflow: visible; }
 .rnote-text { width: max-content; font-family: var(--font-text); line-height: normal; white-space: pre-wrap; }
 .internal-embed.rnote-ink { display: block; }
+.markdown-source-view .cm-scroller, .markdown-reading-view > .markdown-preview-view { container-type: inline-size; }
+.markdown-source-view .cm-content > .rnote-ink, .markdown-reading-view .markdown-preview-sizer > div > .rnote-ink, .markdown-reading-view .markdown-preview-sizer > div > p > .rnote-ink { position: relative; left: calc(50% - 50cqw); width: 100cqw; max-width: none !important; }
 body:not(.is-mobile) .rnote-ink { cursor: pointer; }

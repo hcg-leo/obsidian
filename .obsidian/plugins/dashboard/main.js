@@ -1054,32 +1054,38 @@ const sent = (line) => {
   } catch { return 0; }
 };
 
+const cells = (from, to, size) => {
+  const slack = Math.min(20, (to - from) / 2), first = Math.floor((from + slack) / size);
+  return Array.from({ length: Math.floor((to - slack) / size) - first + 1 }, (_, i) => first + i);
+};
+
 async function sketch(buf) {
   const doc = await snapshot(buf);
-  const bg = doc.document.config.background.color, svg = createSvg('svg'), edges = [], sheets = [];
+  const { background: { color: bg }, format: { width: wide, height: tall } } = doc.document.config, drawn = [], sheets = [];
   const rank = (l) => (l?.user_layer === undefined ? LAYERS.indexOf(l) : LAYERS.length + l.user_layer);
   const all = doc.stroke_components.map((s, i) => [s?.value, doc.chrono_components[i]?.value]).filter(([v]) => v)
     .sort(([, a], [, b]) => rank(a?.layer) - rank(b?.layer) || (a?.t ?? 0) - (b?.t ?? 0));
   const cover = (pts, pad) => {
     const b = bounds(pts, pad);
-    edges.push([b[0], b[1]], [b[2], b[3]]);
+    drawn.at(-1)[1].push([b[0], b[1]], [b[2], b[3]]);
     return b;
   };
   const over = (l, t, r, b) => sheets.some((s) => l + r >= 2 * s[0] && l + r <= 2 * s[2] && t + b >= 2 * s[1] && t + b <= 2 * s[3]);
   for (const [value, chrono] of all) {
-    const [kind, v] = Object.entries(value)[0];
+    const [kind, v] = Object.entries(value)[0], item = createSvg('g');
+    drawn.push([item, []]);
     if (v.rectangle) {
       const { transform: { affine }, cuboid: { half_extents: [w, h] } } = v.rectangle;
       const at = { x: -w, y: -h, width: 2 * w, height: 2 * h, transform: matrix(affine) };
-      svg.createSvg('rect', { attr: { ...at, fill: rgb(bg) } });
-      svg.createSvg('image', { attr: { ...at, href: v.image ? picture(v.image) : page(v), preserveAspectRatio: 'none' } });
+      item.createSvg('rect', { attr: { ...at, fill: rgb(bg) } });
+      item.createSvg('image', { attr: { ...at, href: v.image ? picture(v.image) : page(v), preserveAspectRatio: 'none' } });
       sheets.push(cover(corners(-w, -h, w, h).map(place(affine))));
       continue;
     }
     if (kind === 'textstroke') {
       const a = v.transform.affine, line = v.text_style.font_size, on = over(...bounds([[0, 0], [line, line]].map(place(a))));
       const [el, [width, height]] = typed(v, (c) => (on ? rgb(c) : tone(c, bg)));
-      svg.createSvg('foreignObject', { attr: { width, height, transform: matrix(a) } }).append(el);
+      item.createSvg('foreignObject', { attr: { width, height, transform: matrix(a) } }).append(el);
       cover(corners(0, 0, width, height).map(place(a)));
       continue;
     }
@@ -1091,19 +1097,35 @@ async function sketch(buf) {
     const { fill_color: fill, stroke_color: stroke } = st;
     if (fill?.a && shape && !UNFILLED.includes(shape)) {
       const alpha = fill.a * (style === 'rough' && st.fill_style !== 'solid' ? 0.4 : 1);
-      svg.createSvg('path', { attr: { d: d(lines[0][0]), style: `fill: ${grey(fill) ? color(fill) : rgb(fill)}; fill-opacity: ${alpha}` } });
+      item.createSvg('path', { attr: { d: d(lines[0][0]), style: `fill: ${grey(fill) ? color(fill) : rgb(fill)}; fill-opacity: ${alpha}` } });
       if (alpha > 0.5 && !grey(fill)) sheets.push(area);
     }
     if (!stroke?.a) continue;
-    const g = svg.createSvg('g', { attr: { stroke: color(stroke), opacity: stroke.a * (chrono?.layer === 'highlighter' && !on ? 0.4 : 1) } });
+    const g = item.createSvg('g', { attr: { stroke: color(stroke), opacity: stroke.a * (chrono?.layer === 'highlighter' && !on ? 0.4 : 1) } });
     const dash = shape && DASHES[st.line_style]?.map((v, i) => width * (v * Math.E + 2 * i)).join(' ');
-    for (const [pts, w] of lines) g.createSvg('path', { attr: { d: d(pts), 'stroke-width': w, ...(dash && { 'stroke-dasharray': dash }) } });
+    const fixed = chrono?.layer !== 'highlighter' && { 'vector-effect': 'non-scaling-stroke' };
+    for (const [pts, w] of lines) g.createSvg('path', { attr: { d: d(pts), 'stroke-width': w, ...fixed, ...(dash && { 'stroke-dasharray': dash }) } });
   }
-  if (!edges.length) return null;
-  const [l, t, r, b] = bounds(edges);
-  svg.setAttr('viewBox', `${l - 2} ${t - 10} ${r - l + 4} ${b - t + 20}`);
-  svg.style.maxWidth = `${r - l + 4}px`;
-  return svg;
+  const parts = drawn.filter(([, reach]) => reach.length).map(([item, reach]) => [item, bounds(reach)]);
+  if (!parts.length) return null;
+  const used = new Map();
+  for (const [, [l, t, r, b]] of parts) {
+    for (const row of cells(t, b, tall)) {
+      for (const col of cells(l, r, wide)) {
+        const key = `${row} ${col}`;
+        if (!used.has(key)) used.set(key, [row, col, []]);
+        used.get(key)[2].push([l, t], [r, b]);
+      }
+    }
+  }
+  const pages = createDiv();
+  for (const [row, col, reach] of [...used.values()].sort(([a, c], [b, d]) => a - b || c - d)) {
+    const x = col * wide, y = row * tall, [l, t, r, b] = bounds(reach, 20), left = Math.max(x, l), top = Math.max(y, t);
+    const svg = pages.createSvg('svg', { attr: { viewBox: `${left} ${top} ${Math.max(Math.min(x + wide, r) - left, wide / 4)} ${Math.min(y + tall, b) - top}` } });
+    svg.style.maxWidth = `${wide * 1.25}px`;
+    svg.append(...parts.filter(([, [l, t, r, b]]) => l < x + wide && r > x && t < y + tall && b > y).map(([item]) => item.cloneNode(true)));
+  }
+  return pages;
 }
 
 const drawing = new WeakMap(), drawn = new WeakMap();
@@ -1292,6 +1314,7 @@ module.exports = class Dashboard extends Plugin {
       delete this.app.plugins.enablePlugin;
       idle(() => this.later(), 200);
       this.yank();
+      this.byDate();
       this.registerEvent(this.app.workspace.on('file-open', (f) => { this.read(); this.mark(); if (f) this.stretch(f.path, Date.now()); }));
       this.registerEvent(this.app.workspace.on('window-open', (w, win) => watch(win.document)));
       for (const w of this.app.workspace.floatingSplit?.children || []) if (w.doc) watch(w.doc);
@@ -1332,6 +1355,27 @@ module.exports = class Dashboard extends Plugin {
         await plugins.enablePlugin(id).catch(() => {});
       }
     })());
+  }
+
+  byDate() {
+    const day = (i) => i.file?.basename?.match(/^(\d\d)-(\d\d)-(\d{4})$/)?.slice(1).reverse().join('');
+    const patch = () => {
+      const view = this.app.workspace.getLeavesOfType('file-explorer')[0]?.view;
+      if (this.dated || !view?.getSortedFolderItems) return;
+      const proto = Object.getPrototypeOf(view), sorted = proto.getSortedFolderItems;
+      proto.getSortedFolderItems = function (...args) {
+        const items = sorted.apply(this, args);
+        if (!this.sortOrder.startsWith('alphabetical')) return items;
+        const way = this.sortOrder === 'alphabetical' ? 1 : -1;
+        const dated = items.filter(day).sort((a, b) => way * day(a).localeCompare(day(b)));
+        return items.map((i) => (day(i) ? dated.shift() : i));
+      };
+      this.dated = true;
+      view.requestSort();
+      this.register(() => { proto.getSortedFolderItems = sorted; this.dated = false; view.requestSort(); });
+    };
+    this.registerEvent(this.app.workspace.on('layout-change', patch));
+    patch();
   }
 
   yank() {
