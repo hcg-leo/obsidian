@@ -1,0 +1,24 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          { "type": "command", "command": "true", "commandWindows": ".agents\\scripts\\snapshot.bat" },
+          { "type": "command", "command": "python3 .agents/scripts/chat.py", "commandWindows": "python .agents\\scripts\\chat.py" }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "^Bash$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "grep -qi journal && echo 'the journal is private' >&2 && exit 2 || exit 0",
+            "commandWindows": "findstr /i journal >nul && (echo the journal is private>&2 & exit 2) || exit 0"
+          }
+        ]
+      }
+    ]
+  }
+}

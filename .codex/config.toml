@@ -1,0 +1,9 @@
+model = "gpt-6-luna"
+model_reasoning_effort = "medium"
+default_permissions = "vault"
+
+[permissions.vault]
+extends = ":workspace"
+
+[permissions.vault.filesystem.":workspace_roots"]
+"notes/journal" = "deny"

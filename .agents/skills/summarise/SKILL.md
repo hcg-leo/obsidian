@@ -1,17 +1,16 @@
 ---
 name: summarise
 description: notes into a topic note with a summary and cards. use when the owner asks to summarise, process or make cards from notes, a onenote section or an rnote.
-argument-hint: "[note, onenote section, rnote or subject]"
 ---
 
-notes into a summary and cards. follow `.claude/CLAUDE.md`.
+notes into a summary and cards. follow `AGENTS.md`.
 
-argument: $ARGUMENTS
+argument: what follows `$summarise` in the message
 
 1. source: the matching note or `.rnote` in `inbox/`, `school/` or `notes/`, or a section in `onenote/`. no argument: list `inbox/` notes and rnotes, `school/` notes with no summary or cards, and `onenote/` sections with no topic note, newest first, and ask
-2. read it, images too. handwriting becomes pngs in the scratchpad, then read every png printed
-   - onenote ink `.svg`: `python .claude/scripts/ink.py <svg> <png>`
-   - `.rnote`: `python .claude/scripts/rnote.py <rnote> <png>`
+2. read it, images too. handwriting becomes pngs in a temp folder, then read every png printed
+   - onenote ink `.svg`: `python .agents/scripts/ink.py <svg> <png>`
+   - `.rnote`: `python .agents/scripts/rnote.py <rnote> <png>`
 3. school goes in `school/<subject>/`, personal in `notes/`. check for an existing note first. unclear: ask
 4. the note: `## notes` with the owner's notes exactly as written, then `## summary` and `## cards`
    - a onenote section has no notes (the raw copy stays in `onenote/`). an rnote is just `![[<name>.rnote]]`, never typed up

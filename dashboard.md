@@ -16,5 +16,5 @@
 ```journal
 ```
 
-```claude
+```codex
 ```

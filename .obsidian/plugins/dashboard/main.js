@@ -18,7 +18,7 @@ const MISTAKES = 'school/mistakes';
 const TEMPLATE = 'templates/mistake.md';
 const HUBS = 'templates/hub.md';
 const SKIP = ['templates', 'onenote', 'kanbans'];
-const CHAT = ['quiz', 'mark', 'transcribe'];
+const CHATS = 'dashboard/chat.log';
 const STUDY = 'study';
 const RNOTE = 'rnote';
 const RNOTE_LINK = /^\[\[([^[\]|#]+\.rnote)(?:\|[^[\]]*)?\]\][ \t]*$/gm;
@@ -44,12 +44,12 @@ const SOON = 3;
 const NEXT_WITHIN = 14;
 const REST = 3;
 const HUB = 'hub';
-const TILES = ['quotes', 'tasks', 'calendar', 'school', 'friends', 'journal', 'claude'];
+const TILES = ['quotes', 'tasks', 'calendar', 'school', 'friends', 'journal', 'codex'];
 const LATER = ['obsidian-kanban', 'obsidian-spaced-repetition', 'various-complements', 'remotely-save'];
 const COLOURS = [0xa3be8c, 0xebcb8b, 0x81a1c1, 0xd08770, 0xb48ead, 0xbf616a, 0x8fbcbb, 0x5e81ac, 0x88c0d0];
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 const WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
-const NAMED = /^(?:\d+ cards?|notes|summaries|read|rnote|claude|focus): (.+)$/;
+const NAMED = /^(?:\d+ cards?|notes|summaries|read|rnote|claude|chat|focus): (.+)$/;
 const NONE = `make a folder in ${SCHOOL} for each subject`;
 const LINE = /^- (\d\d)-(\d\d)-(\d{4})(?: (\d\d?):(\d\d)(?:-(\d\d?):(\d\d))?)?(?: (?:(\d+)h)?(?:(\d+)m)?)?/;
 const inside = (path, dir) => (dir && path.startsWith(`${dir}/`) ? path.slice(dir.length + 1).split('/') : null);
@@ -145,7 +145,7 @@ const empty = () => ({ cards: 0, words: 0, strokes: 0, ...Object.fromEntries(KIN
 const list = (w) => {
   const seen = [...w.notes, ...w.summaries, ...w.rnote], { notes, summaries, rnote, claude } = w, read = w.read.filter((n) => !seen.includes(n));
   const cards = w.cards && `${plural(w.cards, 'card')}${w.reviewed.length ? `: ${w.reviewed.join(', ')}` : ''}`;
-  return [cards, w.words > 0 && plural(w.words, 'word'), w.strokes > 0 && plural(w.strokes, 'stroke'), ...Object.entries({ notes, summaries, rnote, read, claude }).map(([k, v]) => v.length && `${k}: ${v.join(', ')}`)].filter(Boolean);
+  return [cards, w.words > 0 && plural(w.words, 'word'), w.strokes > 0 && plural(w.strokes, 'stroke'), ...Object.entries({ notes, summaries, rnote, read, chat: claude }).map(([k, v]) => v.length && `${k}: ${v.join(', ')}`)].filter(Boolean);
 };
 
 function heat(box, value, picked, pick, say = dur) {
@@ -206,15 +206,15 @@ const streak = (get, goal = GOAL) => {
 
 const topics = (parts) => parts.flatMap((x) => x.trim().match(NAMED)?.[1].split(', ') ?? []);
 const inline = (all) => all.filter(Boolean).map((t) => t.replace(/ /g, ' ')).join(' · ');
-const did = (parts) => Object.fromEntries(parts.map((x) => x.trim().match(/^(?:(\d+) (card|word|stroke)s?\b|(notes|summaries|rnote|read|claude): (.+)$)/)).filter(Boolean)
-  .map(([, n, what, kind, names]) => (kind ? [kind, names.split(', ').length] : [`${what}s`, +n])));
+const did = (parts) => Object.fromEntries(parts.map((x) => x.trim().match(/^(?:(\d+) (card|word|stroke)s?\b|(notes|summaries|rnote|read|claude|chat): (.+)$)/)).filter(Boolean)
+  .map(([, n, what, kind, names]) => (kind ? [kind === 'chat' ? 'claude' : kind, names.split(', ').length] : [`${what}s`, +n])));
 const says = ({ how, did: d = {} }) => {
   const all = [
     d.cards && plural(d.cards, 'card'),
     d.words ? `wrote ${plural(d.words, 'word')}` : (d.notes || d.summaries) && 'edited notes',
     d.strokes ? plural(d.strokes, 'pen stroke') : d.rnote && 'wrote in rnote',
     d.read && `read ${plural(d.read, 'note')}`,
-    d.claude && 'claude',
+    d.claude && 'chat',
   ].filter(Boolean);
   if (how === 'timer') all.unshift(all.length ? 'timer' : 'timer only');
   return all;
@@ -592,17 +592,17 @@ class Cards extends Tile {
   }
 }
 
-class Claude extends Tile {
+class Codex extends Tile {
   setup() {
-    this.head.setText('claude');
-    if (!Platform.isDesktopApp || !Platform.isWin) return this.row('opens on windows');
-    const input = this.containerEl.createEl('input', { type: 'text', attr: { placeholder: '/summarise /quiz /mark /transcribe' } });
+    this.head.setText('codex');
+    if (!Platform.isDesktopApp || !(Platform.isWin || Platform.isMacOS)) return this.row('opens on windows and mac');
+    const input = this.containerEl.createEl('input', { type: 'text', attr: { placeholder: '$summarise $quiz $mark $transcribe' } });
     for (const ev of ['click', 'pointerdown']) input.addEventListener(ev, (e) => e.stopPropagation());
     input.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') return input.blur();
       if (e.key !== 'Enter') return;
       stop(e);
-      this.plugin.claude(input.value.trim());
+      this.plugin.codex(input.value.trim());
       input.value = '';
     });
   }
@@ -897,7 +897,7 @@ async function adopt(cwd, git) {
   const clear = () => fs.rmSync(dir, { recursive: true, force: true });
   clear();
   try {
-    await git('clone', '-q', '-n', REPO, dir);
+    await git('clone', '-q', '-n', '-b', 'agents', REPO, dir);
     await at('add', '-A', '--', '.', ':!.update');
     let base, least = Infinity;
     for (const c of (await at('rev-list', 'HEAD')).split('\n')) {
@@ -1044,15 +1044,6 @@ const rnoteOpen = () => new Promise((done) => {
   const win = process.platform === 'win32';
   require('child_process').execFile(win ? 'tasklist' : 'pgrep', win ? ['/fi', 'imagename eq rnote.exe', '/nh'] : ['-xi', RNOTE], { windowsHide: true }, (_, out) => done(win ? /rnote/i.test(out) : !!out?.trim()));
 });
-
-const sent = (line) => {
-  try {
-    const { type, isMeta, isSidechain, timestamp, message } = JSON.parse(line), c = message?.content;
-    if (type !== 'user' || isMeta || isSidechain || (Array.isArray(c) && c.some((x) => x.type === 'tool_result'))) return 0;
-    const text = typeof c === 'string' ? c : c.find((x) => x.type === 'text')?.text ?? '';
-    return /^(<(local-command|task-notification|bash-)|\[SYSTEM)/.test(text) ? 0 : Date.parse(timestamp) || 0;
-  } catch { return 0; }
-};
 
 const cells = (from, to, size) => {
   const slack = Math.min(20, (to - from) / 2), first = Math.floor((from + slack) / size);
@@ -1262,7 +1253,7 @@ module.exports = class Dashboard extends Plugin {
     this.tiles = new Set();
     this.packs = new Map();
     this.snap = new Map();
-    this.chats = new Set();
+    this.heard = Date.now();
     this.touched = 0;
     this.typed = new Map();
     this.reads = new Map();
@@ -1292,7 +1283,7 @@ module.exports = class Dashboard extends Plugin {
       this.markSoon();
       ctx.addChild(make(el));
     });
-    for (const [type, T] of Object.entries({ quotes: Quote, tasks: Todo, calendar: Dates, school: School, friends: Friends, journal: Journal, claude: Claude })) block(type, (el) => new T(this, el));
+    for (const [type, T] of Object.entries({ quotes: Quote, tasks: Todo, calendar: Dates, school: School, friends: Friends, journal: Journal, codex: Codex })) block(type, (el) => new T(this, el));
     this.registerView(RNOTE, (leaf) => new InkView(leaf));
     this.registerExtensions([RNOTE], RNOTE);
     try {
@@ -1303,6 +1294,7 @@ module.exports = class Dashboard extends Plugin {
     this.registerMarkdownPostProcessor(inkParagraph(this.app));
     this.registerInterval(window.setInterval(() => { this.ticks(); this.finish(); }, 1000));
     this.registerInterval(window.setInterval(() => { this.idle(); this.sync(); }, 30000));
+    this.registerInterval(window.setInterval(() => this.chat(), BEAT_EVERY));
     const watch = (doc) => {
       for (const type of INPUTS) this.registerDomEvent(doc, type, (e) => this.input(e, doc), { capture: true, passive: true });
       this.registerDomEvent(doc.defaultView, 'focus', () => this.paste?.());
@@ -2175,52 +2167,18 @@ module.exports = class Dashboard extends Plugin {
     this.draw();
   }
 
-  async claude(prompt) {
-    const dir = this.app.vault.adapter.getBasePath();
-    const text = prompt.replace(/"/g, '\'').replace(/\\+$/, '');
-    const ok = await run('wt.exe', ['-d', dir, 'claude', ...(text ? [text.replace(/;/g, '\\;')] : [])], { cwd: dir })
-      || await run('cmd.exe', [`/d /c start "" claude${text ? ` "${text}"` : ''}`], { cwd: dir, windowsVerbatimArguments: true });
-    if (!ok) return new Notice('couldn\'t open a terminal');
-    const skill = (text.match(/^\/([\w-]+)/) || [])[1];
-    if (CHAT.includes(skill)) this.follow(text.slice(1).replace(/[,·]/g, ' ').replace(/\s+/g, ' ').trim(), Date.now());
+  codex(prompt) {
+    const path = encodeURIComponent(this.app.vault.adapter.getBasePath()), text = prompt.replace(/^\//, '$');
+    require('electron').shell.openExternal(`codex://threads/new?path=${path}${text && `&prompt=${encodeURIComponent(text)}`}`)
+      .catch(() => new Notice('couldn\'t open the codex app'));
   }
 
-  follow(what, at) {
-    const path = require('path'), fs = require('fs').promises;
-    const root = process.env.CLAUDE_CONFIG_DIR || path.join(require('os').homedir(), '.claude');
-    const dir = path.join(root, 'projects', this.app.vault.adapter.getBasePath().replace(/[^a-zA-Z0-9]/g, '-'));
-    let file = null, pos = 0;
-    const find = async () => {
-      let first = Infinity, out = null;
-      for (const n of await fs.readdir(dir)) {
-        const p = path.join(dir, n);
-        if (!n.endsWith('.jsonl') || this.chats.has(p)) continue;
-        const born = (await fs.stat(p)).birthtimeMs;
-        if (born >= at - 5000 && born < first) { first = born; out = p; }
-      }
-      return out;
-    };
-    const check = async () => {
-      if (!file) {
-        file = await find().catch(() => null);
-        if (!file) return Date.now() - at > IDLE_GAP;
-        this.chats.add(file);
-      }
-      const { size, mtimeMs } = await fs.stat(file);
-      if (size > pos) {
-        const h = await fs.open(file), buf = Buffer.alloc(size - pos);
-        await h.read(buf, 0, buf.length, pos).finally(() => h.close());
-        const end = buf.lastIndexOf(10) + 1;
-        pos += end;
-        for (const t of buf.toString('utf8', 0, end).split('\n').map(sent)) if (t >= at - 5000) await this.beat(t, { claude: [what] });
-      }
-      return Date.now() - mtimeMs > 60 * 60000;
-    };
-    const id = window.setInterval(() => check().catch(() => true).then((done) => {
-      if (!done) return;
-      window.clearInterval(id);
-      this.chats.delete(file);
-    }), BEAT_EVERY);
-    this.registerInterval(id);
+  async chat() {
+    for (const line of (await this.app.vault.adapter.read(CHATS).catch(() => '')).split('\n')) {
+      const [at, , what] = line.split('\t');
+      if (+at <= this.heard) continue;
+      this.heard = +at;
+      await this.beat(+at, { claude: [what] });
+    }
   }
 };
